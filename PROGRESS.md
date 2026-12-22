@@ -7,7 +7,7 @@ that is not marked PASSED.
 | --- | --- |
 | 0 Setup | PASSED |
 | 1 Inference | PASSED |
-| 2 Asking | not started |
+| 2 Asking | PASSED |
 | 3 Acting | not started |
 | 4 Webcam | not started |
 | 5 Evaluation | not started |
@@ -36,6 +36,9 @@ Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
 - The simulated person puts the block anywhere that satisfies the goal, chosen
   evenly at random, except that they never drop it in the bowl by accident. Exact-spot
   goals are never on the patch of table where the bowl can be.
+- A goal is "plausible" if it is at least a tenth as likely as the best one.
+- A question names at most two things. After two "I don't know"s it stops asking and
+  requests another demonstration. After "neither", a lone leftover must be confirmed.
 
 ## Ideas (not built, outside the phases)
 
@@ -165,3 +168,58 @@ That is a fact about demonstrations, not a bug, and it is why Phase 2 exists.
    both are true?
 2. Why does "at this exact spot" always fit a single demonstration?
 3. Why must a goal be false BEFORE the move to count as an explanation?
+
+---
+
+## Phase 2: asking
+
+**Plan.** If more than one goal is plausible, ask. Choose the question that teaches
+the most. Release a goal only when it is clear or confirmed.
+
+**What was built.** `ask.py` holds a conversation. Think of "20 questions": a good
+question is one whose answer you cannot predict. It scores every possible question by
+how unpredictable the answer is and asks the best. There are three kinds: "this goal
+or that goal?", "does it matter where red is compared to blue, or to green?", and a
+plain "did you want this?". The conversation always ends in one of two states: `clear`
+(with a goal) or `stuck` (no goal, nothing moves, show me again).
+
+**Command:** `taskmaster teach --simulate behind --demos 1 --seed 5`
+(add `--interactive` to answer the questions yourself)
+
+**Output:**
+
+```
+Positions are metres in the robot's frame; +y is the ROBOT'S left.
+
+Demonstration 1
+  bowl        (0.48, +0.22) -> (0.48, +0.22)
+  red_cube    (0.57, -0.17) -> (0.57, -0.17)
+  green_cube  (0.39, +0.01) -> (0.53, -0.20)  <- moved
+  blue_cube   (0.37, -0.30) -> (0.37, -0.30)
+
+Goals that fit, most likely first:
+   38.1%  green right of red
+   23.4%  green close to red
+   20.8%  green behind blue
+   13.2%  green in front of red
+    4.5%  green at the spot (0.53, -0.20)
+
+Did you want green right of red, or just close to it?
+> neither   (simulated answer)
+
+Did you want green behind blue, or in front of red?
+> green behind blue   (simulated answer)
+
+Goal after 2 question(s): green behind blue
+
+(The simulated person secretly wanted: green behind blue)
+```
+
+**Known problems.** With a single demonstration it can be confident and wrong, so it
+does not ask when it should. Phase 5 measures how often. The simulated person always
+answers truthfully and never says "I don't know"; a real one will not be so tidy.
+
+**Questions you should be able to answer**
+1. Why is a question with a predictable answer a waste of the person's time?
+2. What is the difference between answering "neither" and "I don't know"?
+3. Why does a leftover goal have to be confirmed after a "neither"?

@@ -22,6 +22,7 @@ from lang2act.skills import RELATIONS
 from lang2act.stats import wilson
 
 from . import act
+from .ask import Answer, Question
 from .goals import (
     BLOCK_SIZE,
     BOWL,
@@ -209,3 +210,25 @@ def jitter(layout: Layout, rng: np.random.Generator, noise: float) -> dict[str, 
         name: (float(x + rng.normal(0, noise)), float(y + rng.normal(0, noise)))
         for name, (x, y) in layout.items()
     }
+
+
+class SimulatedUser:
+    """A pretend person with a goal in their head.
+
+    They act it out and answer questions truthfully. The goal is private: a
+    learner is only ever handed demonstrations and answers, never this object.
+    """
+
+    def __init__(self, goal: Goal, rng: np.random.Generator, noise: float = 0.0) -> None:
+        self.__goal = goal
+        self.__rng = rng
+        self.__noise = noise
+
+    def demonstrate(self) -> Demonstration:
+        return demonstrate(self.__goal, self.__rng, self.__noise)
+
+    def answer(self, question: Question) -> Answer:
+        for number, option in enumerate(question.options):
+            if option.covers(self.__goal):
+                return number
+        return "neither"

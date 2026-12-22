@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .ask import Answer, Dialogue, Question, converse
 from .goals import KINDS, Goal
 from .infer import Demonstration, Inference, infer
 
@@ -29,17 +30,50 @@ def show_inference(found: Inference) -> None:
         print("  (none)")
 
 
+def ask_person(question: Question) -> Answer:
+    """Put a question to whoever is at the keyboard."""
+    print(f"\n{question.text}")
+    for number, option in enumerate(question.options, 1):
+        print(f"  {number}  {option.text}")
+    print("  n  " + ("neither" if len(question.options) == 2 else "no"))
+    print("  ?  I don't know")
+    while True:
+        reply = input("> ").strip().lower()
+        if reply.isdigit() and 1 <= int(reply) <= len(question.options):
+            return int(reply) - 1
+        if reply in ("n", "no", "neither"):
+            return "neither"
+        if reply in ("?", "unsure", "i don't know"):
+            return "unsure"
+        print("Please type one of the choices above.")
+
+
 def cmd_teach(args: argparse.Namespace) -> int:
     from . import evaluate
 
     rng = np.random.default_rng(args.seed)
     wanted: Goal = evaluate.random_goal(args.simulate, rng)
-    demos = [evaluate.demonstrate(wanted, rng) for _ in range(args.demos)]
+    person = evaluate.SimulatedUser(wanted, rng)
+    demos = [person.demonstrate() for _ in range(args.demos)]
     print("Positions are metres in the robot's frame; +y is the ROBOT'S left.\n")
     for number, demo in enumerate(demos, 1):
         show_layouts(number, demo)
     print()
-    show_inference(infer(demos))
+    found = infer(demos)
+    show_inference(found)
+
+    def simulated_reply(question: Question) -> Answer:
+        reply = person.answer(question)
+        said = question.options[reply].text if isinstance(reply, int) else reply
+        print(f"\n{question.text}\n> {said}   (simulated answer)")
+        return reply
+
+    dialogue = Dialogue(found)
+    decision = converse(dialogue, ask_person if args.interactive else simulated_reply)
+    if decision.goal is None:
+        print(f"\n{decision.reason} Nothing will move.")
+    else:
+        print(f"\nGoal after {dialogue.questions_asked} question(s): {decision.goal}")
     print(f"\n(The simulated person secretly wanted: {wanted})")
     return 0
 
@@ -61,6 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
     teach.add_argument("--simulate", choices=KINDS, required=True, help="act out this kind of goal")
     teach.add_argument("--demos", type=int, default=1, help="how many demonstrations")
     teach.add_argument("--seed", type=int, default=0, help="which random tables")
+    teach.add_argument("--interactive", action="store_true", help="you answer the questions")
     teach.set_defaults(run=cmd_teach)
 
     ev = commands.add_parser("eval", help="run an experiment, log it, print its table")
@@ -73,7 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return args.run(args)
+    try:
+        return args.run(args)
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped.")
+        return 130
 
 
 if __name__ == "__main__":
