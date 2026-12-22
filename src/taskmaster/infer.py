@@ -87,6 +87,8 @@ def infer(demonstrations: Sequence[Demonstration]) -> Inference:
         if lost:
             names = " and ".join(nice(n) for n in lost)
             notes.append(f"Demonstration {number}: I saw {names} in only one of the two pictures.")
+        if lost and not moved:
+            continue  # we cannot tell; saying "nothing moved" would be wrong
         if not moved:
             notes.append(f"Demonstration {number}: nothing moved, so it taught me nothing.")
             continue

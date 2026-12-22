@@ -10,20 +10,22 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 from lang2act.robot import Robot
 from lang2act.scene import SceneConfig
 from lang2act.skills import RELATIONS
-from lang2act.stats import wilson
+from lang2act.stats import Interval, fmt_mean, mean_ci, wilson
+from matplotlib.figure import Figure
 
 from . import act
-from .ask import Answer, Dialogue, Question, converse
+from .ask import Answer, Decision, Dialogue, Policy, Question, converse
 from .goals import (
     BLOCK_SIZE,
     BOWL,
@@ -41,7 +43,9 @@ from .goals import (
     same_goal,
     satisfied,
 )
-from .infer import Demonstration, infer
+from .infer import Demonstration, Inference, RankedGoal, infer
+from .observe import observe
+from .synthetic import LIGHTS, random_view, render
 
 RESULTS = Path("results")
 #: One process per physical-ish core, leaving one free so the laptop stays usable.
@@ -58,7 +62,7 @@ def run_parallel(job: Callable[[Any], Record], items: Iterable[Any]) -> list[Rec
         os.environ.setdefault(variable, "1")
     context = multiprocessing.get_context("forkserver")
     context.set_forkserver_preload(["taskmaster.evaluate"])  # import once, not per worker
-    with ProcessPoolExecutor(WORKERS, mp_context=context) as pool:
+    with ProcessPoolExecutor(WORKERS, context, cv2.setNumThreads, (1,)) as pool:
         return list(pool.map(job, items, chunksize=4))
 
 
@@ -245,10 +249,10 @@ class SimulatedUser:
 NOISE = 0.005
 
 
-@lru_cache(maxsize=1)
-def shared_robot() -> Robot:
+@lru_cache(maxsize=4)
+def shared_robot(blocks: tuple[str, ...] = BLOCKS) -> Robot:
     """One simulated robot per process. ``set_layout`` fully resets it every time."""
-    return Robot.from_config(SceneConfig(cube_colors=tuple(nice(b) for b in BLOCKS)))
+    return Robot.from_config(SceneConfig(cube_colors=tuple(nice(b) for b in blocks)))
 
 
 def fresh_table(goal: Goal, rng: np.random.Generator) -> dict[str, Spot]:
@@ -324,3 +328,363 @@ def acting_report(out: Path = RESULTS) -> str:
         if not r["success"]
     ]
     return table + "\n\nFailures:\n" + ("\n".join(failures) or "- none")
+
+
+# --------------------------------------------------------------------------- #
+# Phase 4: pretend photographs instead of simulator positions
+# --------------------------------------------------------------------------- #
+
+TILTS = (35, 50, 70, 88)  # camera angle above the horizon, in degrees
+
+
+def camera_trial(job: tuple[int, str, int]) -> Record:
+    """One picture: how far off is each detected position?"""
+    tilt, light, seed = job
+    rng = np.random.default_rng([4, tilt, list(LIGHTS).index(light), seed])
+    truth = random_layout(rng)
+    view = random_view(rng, tilt)
+    seen = observe(render(truth, view, light, rng))
+    return {
+        "test": "position",
+        "tilt": tilt,
+        "light": light,
+        "seed": seed,
+        "problems": seen.problems,
+        "error_mm": {
+            name: round(1000 * distance(truth[name], seen.layout[name]), 2)
+            if name in seen.layout
+            else None
+            for name in truth
+        },
+    }
+
+
+def picture_to_arm_trial(job: tuple[str, int]) -> Record:
+    """The whole system on pictures only: photos -> goal -> question -> photo -> arm.
+
+    Simulator positions are used just to draw the photos and to judge the result.
+    """
+    kind, seed = job
+    rng = np.random.default_rng([44, KINDS.index(kind), seed])
+    wanted = random_goal(kind, rng)
+    person = SimulatedUser(wanted, rng)  # no added noise: the pictures bring their own
+    light = str(rng.choice(list(LIGHTS)))
+    view = random_view(rng, float(rng.uniform(35, 88)))
+
+    def photograph(layout: Layout) -> dict[str, Spot]:
+        return observe(render(layout, view, light, rng)).layout
+
+    shown = person.demonstrate()
+    dialogue = Dialogue(infer([Demonstration(photograph(shown.before), photograph(shown.after))]))
+    decision = converse(dialogue, person.answer)
+
+    table = fresh_table(wanted, rng)
+    robot = shared_robot()
+    act.set_layout(robot, table)
+    outcome = act.achieve(robot, decision, seen=photograph(table))
+    return {
+        "test": "picture_to_arm",
+        "kind": kind,
+        "seed": seed,
+        "light": light,
+        "tilt": round(view.tilt),
+        "wanted": wanted.to_dict(),
+        "chosen": decision.goal.to_dict() if decision.goal else None,
+        "right_goal": decision.goal is not None and same_goal(decision.goal, wanted),
+        "questions": dialogue.questions_asked,
+        "status": outcome.status,
+        "reason": outcome.reason,
+        "success": satisfied(wanted, act.read_layout(robot)),
+    }
+
+
+def run_camera(seeds: int = 10, out: Path = RESULTS) -> list[Record]:
+    pictures = [(tilt, light, s) for tilt in TILTS for light in LIGHTS for s in range(seeds)]
+    records = run_parallel(camera_trial, pictures)
+    records += run_parallel(picture_to_arm_trial, [(k, s) for k in KINDS for s in range(seeds)])
+    write_log("camera", records, out)
+    return records
+
+
+def camera_report(out: Path = RESULTS) -> str:
+    records = read_log("camera", out)
+    pictures = [r for r in records if r["test"] == "position"]
+
+    def row(name: str, group: list[Record]) -> list[str]:
+        errors = [e for r in group for e in r["error_mm"].values()]
+        found = np.array([e for e in errors if e is not None])
+        middle, high = np.percentile(found, [50, 95])
+        return [
+            name,
+            f"{len(found)}/{len(errors)}",
+            f"{middle:.1f}",
+            f"{high:.1f}",
+            f"{found.max():.1f}",
+        ]
+
+    rows = [row(f"camera {t} degrees up", [r for r in pictures if r["tilt"] == t]) for t in TILTS]
+    rows += [row(f"{li} light", [r for r in pictures if r["light"] == li]) for li in LIGHTS]
+    rows.append(row("all pictures", pictures))
+    header = ["condition", "things found", "median error (mm)", "95% within (mm)", "worst (mm)"]
+    text = markdown_table(header, rows)
+
+    runs = [r for r in records if r["test"] == "picture_to_arm"]
+    rows = []
+    for kind in (*KINDS, "all"):
+        group = [r for r in runs if kind in (r["kind"], "all")]
+        wins = sum(r["success"] for r in group)
+        right = sum(r["right_goal"] for r in group)
+        asked = sum(r["questions"] for r in group) / len(group)
+        rate = wilson(wins, len(group)).pct()
+        rows.append([kind, f"{wins}/{len(group)}", rate, f"{right}/{len(group)}", f"{asked:.2f}"])
+    header = ["goal type", "success", "rate [95% Wilson interval]", "right goal", "questions"]
+    text += "\n\nFrom pictures alone to a moved block:\n\n" + markdown_table(header, rows)
+    for r in runs:
+        if not r["success"]:
+            chosen = Goal.from_dict(r["chosen"]) if r["chosen"] else "nothing"
+            text += f"\n- {r['kind']} seed {r['seed']}: wanted {Goal.from_dict(r['wanted'])}, "
+            text += f"chose {chosen}, {r['status']} {r['reason']}"
+    return text
+
+
+# --------------------------------------------------------------------------- #
+# Phase 5: how few demonstrations and questions are enough?
+# --------------------------------------------------------------------------- #
+
+MAX_DEMOS = 5
+
+
+def copy_final_position(demonstrations: Sequence[Demonstration]) -> Inference:
+    """Baseline: put the block exactly where the person last put it."""
+    for demo in reversed(demonstrations):
+        for name in demo.moved()[:1]:
+            goal = Goal("at_position", name, spot=demo.after[name])
+            return Inference((RankedGoal(goal, 1.0),))
+    return Inference(())
+
+
+#: Method -> (how it reads demonstrations, when it asks).
+METHODS: dict[str, tuple[Callable[[Sequence[Demonstration]], Inference], Policy]] = {
+    "copy position": (copy_final_position, "never"),
+    "best guess": (infer, "never"),
+    "always ask": (infer, "always"),
+    "ask when unsure": (infer, "when_unsure"),
+}
+
+
+def start_learning(method: str, demonstrations: Sequence[Demonstration]) -> Dialogue:
+    """Everything a learner is ever given: which method it is, and what it saw."""
+    understand, policy = METHODS[method]
+    return Dialogue(understand(demonstrations), policy)
+
+
+def methods_trial(job: tuple[str, int]) -> Record:
+    """One simulated person, tried with 1 to 5 demonstrations and all four methods.
+
+    Every method sees the same demonstrations and is tested on the same new table,
+    so differences come from the method and not from luck.
+    """
+    kind, seed = job
+    rng = np.random.default_rng([5, KINDS.index(kind), seed])
+    wanted = random_goal(kind, rng)
+    person = SimulatedUser(wanted, rng, noise=NOISE)
+    demos = [person.demonstrate() for _ in range(MAX_DEMOS)]
+    table = fresh_table(wanted, rng)
+    robot = shared_robot()
+
+    tried: dict[Goal, tuple[act.Outcome, bool]] = {}
+
+    def carry_out(decision: Decision) -> tuple[act.Outcome, bool]:
+        """Run the arm. The simulator is repeatable, so equal goals run only once."""
+        if decision.goal is None:
+            return act.Outcome("not_clear", decision.reason), False
+        if decision.goal not in tried:
+            act.set_layout(robot, table)
+            outcome = act.achieve(robot, decision)
+            tried[decision.goal] = outcome, satisfied(wanted, act.read_layout(robot))
+        return tried[decision.goal]
+
+    results = []
+    for count in range(1, MAX_DEMOS + 1):
+        for method in METHODS:
+            dialogue = start_learning(method, demos[:count])
+            answers = []
+            while (decision := dialogue.decide()).status == "ask":
+                assert decision.question is not None
+                answers.append(person.answer(decision.question))
+                dialogue.answer(answers[-1])
+            outcome, success = carry_out(decision)
+            results.append(
+                {
+                    "method": method,
+                    "demos": count,
+                    "chosen": decision.goal.to_dict() if decision.goal else None,
+                    "right_goal": decision.goal is not None and same_goal(decision.goal, wanted),
+                    "answers": answers,
+                    "status": outcome.status,
+                    "reason": outcome.reason,
+                    "success": success,
+                }
+            )
+    return {
+        "kind": kind,
+        "seed": seed,
+        "wanted": wanted.to_dict(),
+        "demonstrations": [{"before": d.before, "after": d.after} for d in demos],
+        "table": table,
+        "results": results,
+    }
+
+
+def run_methods(seeds: int = 20, out: Path = RESULTS) -> list[Record]:
+    records = run_parallel(methods_trial, [(k, s) for s in range(seeds) for k in KINDS])
+    write_log("methods", records, out)
+    return records
+
+
+def what_happened(result: Record) -> str:
+    """Sort every run into one bin, keeping wrong goals apart from arm trouble."""
+    if result["chosen"] is None:
+        return "no goal"
+    if not result["right_goal"]:
+        return "wrong goal, lucky" if result["success"] else "wrong goal"
+    return "success" if result["success"] else "right goal, arm failed"
+
+
+OUTCOMES = ("success", "right goal, arm failed", "wrong goal, lucky", "wrong goal", "no goal")
+
+
+def flatten(records: Sequence[Record]) -> list[Record]:
+    return [{"kind": r["kind"], "seed": r["seed"], **x} for r in records for x in r["results"]]
+
+
+def rate(rows: Sequence[Record], key: str) -> Interval:
+    return wilson(sum(bool(r[key]) for r in rows), len(rows))
+
+
+def methods_report(out: Path = RESULTS) -> str:
+    runs = flatten(read_log("methods", out))
+    cells = {
+        (m, n): [r for r in runs if r["method"] == m and r["demos"] == n]
+        for m in METHODS
+        for n in range(1, MAX_DEMOS + 1)
+    }
+    size = len(cells["best guess", 1])
+    demos = [f"{n} demo{'s' * (n > 1)}" for n in range(1, MAX_DEMOS + 1)]
+
+    def table(cell: Callable[[list[Record]], str]) -> str:
+        rows = [[m, *(cell(cells[m, n]) for n in range(1, MAX_DEMOS + 1))] for m in METHODS]
+        return markdown_table(["method", *demos], rows)
+
+    parts = [
+        f"Each cell is {size} simulated people ({size // len(KINDS)} per goal type). "
+        "Brackets are 95% Wilson intervals.",
+        "**Goal accuracy:** did it understand what the person wanted?",
+        table(lambda rows: rate(rows, "right_goal").pct(0)),
+        "**Task success:** was the person's real goal true on the new table afterwards?",
+        table(lambda rows: rate(rows, "success").pct(0)),
+        "**Questions asked** per person, on average (with a 95% interval of the mean).",
+        table(lambda rows: fmt_mean([float(len(r["answers"])) for r in rows])),
+        "**What happened to each run,** all numbers of demonstrations together. A lucky "
+        "wrong goal misunderstood the person but satisfied them by chance.",
+    ]
+    rows = []
+    for method in METHODS:
+        bins = [what_happened(r) for r in runs if r["method"] == method]
+        rows.append([method, *(str(bins.count(o)) for o in OUTCOMES), str(len(bins))])
+    parts.append(markdown_table(["method", *OUTCOMES, "total"], rows))
+
+    parts.append("**Goal accuracy by goal type** with one demonstration.")
+    rows = []
+    for kind in KINDS:
+        groups = [[r for r in cells[m, 1] if r["kind"] == kind] for m in METHODS]
+        rows.append([kind, *(f"{sum(r['right_goal'] for r in g)}/{len(g)}" for g in groups)])
+    parts.append(markdown_table(["goal type", *METHODS], rows))
+    return "\n\n".join(parts)
+
+
+def methods_chart(out: Path = RESULTS) -> Path:
+    """Three small charts: understanding, success, and what it cost in questions."""
+    runs = flatten(read_log("methods", out))
+    size = len({(r["kind"], r["seed"]) for r in runs})
+    ink, quiet, faint = "#191919", "#666666", "#e4e4e4"
+    looks = {
+        "copy position": ("#257de0", "s"),
+        "best guess": ("#f47230", "^"),
+        "always ask": ("#00b894", "D"),
+        "ask when unsure": ("#f2a600", "o"),
+    }
+    figure = Figure(figsize=(11, 4.2), facecolor="white")
+    panels = figure.subplots(1, 3)
+    titles = ("Understood the goal (%)", "Did the task (%)", "Questions per person")
+    counts = range(1, MAX_DEMOS + 1)
+    for panel, title, key in zip(panels, titles, ("right_goal", "success", None), strict=True):
+        for index, method in enumerate(METHODS):
+            points, low, high = [], [], []
+            for n in counts:
+                rows = [r for r in runs if r["method"] == method and r["demos"] == n]
+                if key:
+                    found = rate(rows, key)
+                    values = [100 * v for v in (found.point, found.low, found.high)]
+                else:
+                    values = list(mean_ci([float(len(r["answers"])) for r in rows]))
+                points.append(values[0])
+                low.append(values[0] - values[1])
+                high.append(values[2] - values[0])
+            colour, marker = looks[method]
+            shifted = [n + (index - 1.5) * 0.07 for n in counts]  # so the bars do not overlap
+            panel.errorbar(
+                shifted,
+                points,
+                yerr=[low, high],
+                color=colour,
+                marker=marker,
+                markersize=7,
+                markeredgecolor="white",
+                linewidth=2,
+                elinewidth=1,
+                label=method,
+            )
+        panel.set_title(title, loc="left", fontsize=11, color=ink)
+        panel.set_xlabel("demonstrations", color=quiet)
+        panel.set_xticks(list(counts))
+        panel.set_ylim(*((0, 104) if key else (-0.1, None)))
+        panel.grid(axis="y", color=faint, linewidth=1)
+        panel.set_axisbelow(True)
+        panel.tick_params(colors=quiet, length=0)
+        for side, spine in panel.spines.items():
+            spine.set_visible(side == "bottom")
+            spine.set_color(faint)
+    handles, labels = panels[0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="lower center", ncols=4, frameon=False, labelcolor=ink)
+    note = f"{size} simulated people per point, on tables not seen before. Bars: 95% intervals."
+    figure.text(0.012, 0.965, note, fontsize=9, color=quiet)
+    figure.tight_layout(rect=(0, 0.08, 1, 0.95))
+    path = out / "methods.png"
+    figure.savefig(path, dpi=130, metadata={"Software": None})
+    return path
+
+
+# --------------------------------------------------------------------------- #
+# One command for every table and chart
+# --------------------------------------------------------------------------- #
+
+EXPERIMENTS: dict[str, tuple[Callable[..., list[Record]], Callable[[Path], str], str]] = {
+    "relations": (run_relations, relations_report, "Phase 0: lang2act's relations, unchanged"),
+    "acting": (run_acting, acting_report, "Phase 3: one demonstration, questions, then the arm"),
+    "camera": (run_camera, camera_report, "Phase 4: positions from drawn pictures"),
+    "methods": (run_methods, methods_report, "Phase 5: when should a robot ask?"),
+}
+
+
+def write_report(out: Path = RESULTS) -> Path:
+    """Rebuild every table and chart from the logs in ``out``. Runs no experiment."""
+    methods_chart(out)
+    parts = ["# Results", "Written by `taskmaster eval report` from the logs in this folder."]
+    for name, (_, report, title) in EXPERIMENTS.items():
+        parts += [f"## {title}", f"From `{name}/runs.jsonl`.", report(out)]
+        if name == "methods":
+            parts.append("![Goal accuracy, task success and questions by method](methods.png)")
+    path = out / "REPORT.md"
+    path.write_text("\n\n".join(parts) + "\n")
+    return path

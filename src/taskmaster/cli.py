@@ -6,13 +6,16 @@ import argparse
 import json
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from .ask import Answer, Decision, Dialogue, Question, converse
-from .goals import KINDS, Goal
+from .goals import BOWL, KINDS, Goal, Spot
 from .infer import Demonstration, Inference, infer
+from .observe import CameraError, Observation, observe, side_note
 
 GOAL_FILE = "runs/goal.json"
+EXPERIMENTS = ("relations", "acting", "camera", "methods")
 
 
 def show_layouts(title: str, demo: Demonstration) -> None:
@@ -57,6 +60,62 @@ def save_goal(goal: Goal, path: Path) -> None:
     print(f"Saved to {path}. Next: taskmaster run")
 
 
+def look(args: argparse.Namespace, titles: list[str]) -> list[Observation]:
+    """Take one picture per title, from image files or by key press at the webcam."""
+    from .observe import capture, open_webcam, show_window, wait_for_key
+
+    taken = []
+    if args.images:
+        for path in args.images:
+            image = cv2.imread(path)
+            if image is None:
+                raise CameraError(f"I cannot read the picture {path}.")
+            taken.append((path, observe(image)))
+    else:
+        read = open_webcam(args.camera)
+        for title in titles:
+            seen = capture(title, read, show_window, wait_for_key)
+            if seen is None:
+                raise KeyboardInterrupt  # they pressed q
+            taken.append((title, seen))
+            print(f"Took the picture: {title}")
+    for title, seen in taken:
+        for problem in seen.problems:
+            print(f"Note, {title}: {problem}")
+        if seen.camera is None:
+            raise CameraError("I need all four markers to know where things are.")
+        print(f"{title}: {side_note(seen.camera)}.")
+    return [seen for _, seen in taken]
+
+
+def demonstrations_from_camera(args: argparse.Namespace) -> list[Demonstration]:
+    if args.images and len(args.images) % 2:
+        raise CameraError("Pictures come in pairs: before, after, before, after, ...")
+    count = len(args.images) // 2 if args.images else args.demos
+    titles = [f"Demo {n + 1} {when}" for n in range(count) for when in ("BEFORE", "AFTER")]
+    seen = [s.layout for s in look(args, titles)]
+    return [Demonstration(seen[i], seen[i + 1]) for i in range(0, len(seen), 2)]
+
+
+def simulated_table(goal: Goal, seed: int) -> dict[str, Spot]:
+    from . import evaluate
+
+    rng = np.random.default_rng(seed)
+    try:
+        return evaluate.fresh_table(goal, rng)  # one where there is something to do
+    except RuntimeError:
+        return evaluate.random_layout(rng)  # an impossible goal: let the arm say why
+
+
+def cmd_markers(args: argparse.Namespace) -> int:
+    from .observe import write_marker_sheet
+
+    write_marker_sheet(Path(args.out))
+    print(f"Wrote {args.out}: page 1 has the four markers, page 2 the bowl disc.")
+    print("Print both at 100% scale and follow the instructions on them.")
+    return 0
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """Achieve the taught goal on a new random table."""
     from lang2act.robot import make_hooks
@@ -68,17 +127,22 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"No goal at {path}. Teach one first: taskmaster teach")
         return 1
     goal = Goal.from_dict(json.loads(path.read_text()))
-    rng = np.random.default_rng(args.seed)
-    try:
-        start = evaluate.fresh_table(goal, rng)  # one where there is something to do
-    except RuntimeError:
-        start = evaluate.random_layout(rng)  # an impossible goal: let the arm say why
-    robot = evaluate.shared_robot()
+    if args.images or args.camera is not None:
+        seen = look(args, ["The table to work on"])[-1].layout
+    else:
+        seen = simulated_table(goal, args.seed)
+    blocks = tuple(name for name in seen if name != BOWL)
+    if not blocks:
+        print("I see no blocks.")
+        return 1
+    robot = evaluate.shared_robot(blocks)
+    # The simulator always has a bowl. If none was seen, park it out of the way.
+    start = {BOWL: (0.0, 0.42), **seen}
     robot.hooks = make_hooks(robot.model, robot.data, viewer=args.viewer)
     try:
         act.set_layout(robot, start)
         print(f"Goal: {goal}")
-        outcome = act.achieve(robot, Decision("clear", goal=goal))
+        outcome = act.achieve(robot, Decision("clear", goal=goal), seen)
         show_layouts("Table before and after", Demonstration(start, act.read_layout(robot)))
         print(f"Result: {outcome.status}. {outcome.reason}".rstrip())
     finally:
@@ -89,10 +153,14 @@ def cmd_run(args: argparse.Namespace) -> int:
 def cmd_teach(args: argparse.Namespace) -> int:
     from . import evaluate
 
-    rng = np.random.default_rng(args.seed)
-    wanted: Goal = evaluate.random_goal(args.simulate, rng)
-    person = evaluate.SimulatedUser(wanted, rng)
-    demos = [person.demonstrate() for _ in range(args.demos)]
+    person = None
+    if args.simulate:
+        rng = np.random.default_rng(args.seed)
+        wanted: Goal = evaluate.random_goal(args.simulate, rng)
+        person = evaluate.SimulatedUser(wanted, rng)
+        demos = [person.demonstrate() for _ in range(args.demos)]
+    else:
+        demos = demonstrations_from_camera(args)
     print("Positions are metres in the robot's frame; +y is the ROBOT'S left.\n")
     for number, demo in enumerate(demos, 1):
         show_layouts(f"Demonstration {number}", demo)
@@ -101,33 +169,40 @@ def cmd_teach(args: argparse.Namespace) -> int:
     show_inference(found)
 
     def simulated_reply(question: Question) -> Answer:
+        assert person is not None
         reply = person.answer(question)
         said = question.options[reply].text if isinstance(reply, int) else reply
         print(f"\n{question.text}\n> {said}   (simulated answer)")
         return reply
 
     dialogue = Dialogue(found)
-    decision = converse(dialogue, ask_person if args.interactive else simulated_reply)
+    decision = converse(
+        dialogue, simulated_reply if person and not args.interactive else ask_person
+    )
     if decision.goal is None:
         print(f"\n{decision.reason} Nothing will move.")
     else:
         print(f"\nGoal after {dialogue.questions_asked} question(s): {decision.goal}")
         save_goal(decision.goal, Path(args.goal))
-    print(f"\n(The simulated person secretly wanted: {wanted})")
-    return 0
+    if person:
+        print(f"\n(The simulated person secretly wanted: {wanted})")
+    return 0 if decision.goal else 1
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
     from . import evaluate
 
     out = Path(args.out)
-    experiments = {
-        "relations": (evaluate.run_relations, evaluate.relations_report),
-        "acting": (evaluate.run_acting, evaluate.acting_report),
-    }
-    run, report = experiments[args.experiment]
-    run(args.seeds or 20, out)
-    print(report(out))
+    names = list(evaluate.EXPERIMENTS) if args.experiment == "all" else [args.experiment]
+    for name in names:
+        if name == "report":
+            print(f"Wrote {evaluate.write_report(out)}")
+            continue
+        run, report, title = evaluate.EXPERIMENTS[name]
+        run(args.seeds, out) if args.seeds else run(out=out)
+        print(f"{title}\n\n{report(out)}\n")
+    if args.experiment == "all":
+        print(f"Wrote {evaluate.write_report(out)}")
     return 0
 
 
@@ -136,7 +211,10 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     teach = commands.add_parser("teach", help="learn a goal from demonstrations")
-    teach.add_argument("--simulate", choices=KINDS, required=True, help="act out this kind of goal")
+    source = teach.add_mutually_exclusive_group(required=True)
+    source.add_argument("--simulate", choices=KINDS, help="a pretend person acts out this goal")
+    source.add_argument("--camera", type=int, metavar="N", help="use webcam number N (try 0)")
+    source.add_argument("--images", nargs="+", metavar="FILE", help="before after [before after]")
     teach.add_argument("--demos", type=int, default=1, help="how many demonstrations")
     teach.add_argument("--seed", type=int, default=0, help="which random tables")
     teach.add_argument("--interactive", action="store_true", help="you answer the questions")
@@ -146,11 +224,18 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="achieve the taught goal on a new table")
     run.add_argument("--goal", default=GOAL_FILE, help="the file that teach saved")
     run.add_argument("--seed", type=int, default=0, help="which random table to start from")
+    where = run.add_mutually_exclusive_group()
+    where.add_argument("--camera", type=int, metavar="N", help="copy the table webcam N sees")
+    where.add_argument("--images", nargs=1, metavar="FILE", help="copy the table in this picture")
     run.add_argument("--viewer", action="store_true", help="open a window and watch the arm")
     run.set_defaults(run=cmd_run)
 
-    ev = commands.add_parser("eval", help="run an experiment, log it, print its table")
-    ev.add_argument("experiment", choices=["relations", "acting"])
+    markers = commands.add_parser("markers", help="make the sheet of markers to print")
+    markers.add_argument("--out", default="markers.pdf")
+    markers.set_defaults(run=cmd_markers)
+
+    ev = commands.add_parser("eval", help="run experiments; report = rebuild all tables from logs")
+    ev.add_argument("experiment", choices=[*EXPERIMENTS, "all", "report"])
     ev.add_argument("--seeds", type=int, help="how many layouts per condition")
     ev.add_argument("--out", default="results", help="where logs are written")
     ev.set_defaults(run=cmd_eval)
@@ -161,6 +246,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.run(args)
+    except CameraError as error:
+        print(f"Camera problem: {error}")
+        return 1
     except (EOFError, KeyboardInterrupt):
         print("\nStopped.")
         return 130

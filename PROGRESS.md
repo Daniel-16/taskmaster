@@ -9,7 +9,7 @@ that is not marked PASSED.
 | 1 Inference | PASSED |
 | 2 Asking | PASSED |
 | 3 Acting | PASSED |
-| 4 Webcam | not started |
+| 4 Webcam | PASSED on drawn pictures. NOT YET TESTED ON A REAL CAMERA |
 | 5 Evaluation | not started |
 | Final check | not started |
 
@@ -43,6 +43,11 @@ Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
   side, or 10 cm for "near"), keeping 8 cm between block centres for its fingers.
 - Test tables are random, but never ones where the goal is already true or where no
   free spot could satisfy it. Those cases have their own tests.
+- One extra module, `synthetic.py`, draws the pretend webcam pictures.
+- Only marker CENTRES are used, so they can be taped down at any rotation.
+- For the camera, the "bowl" is a flat printed magenta disc. Magenta, because wooden
+  tables and skin look too much like yellow or orange.
+- Real blocks are assumed to be 4 cm cubes, one each of red, green and blue.
 
 ## Ideas (not built, outside the phases)
 
@@ -291,3 +296,79 @@ plan around obstacles, it simply carries blocks above them.
 1. What is inverse kinematics, and how does it tell us something is out of reach?
 2. Why does "at this exact position" get blocked more easily than "left of"?
 3. Why does the arm act on what it SAW rather than on the simulator's true positions?
+
+---
+
+## Phase 4: webcam
+
+**Plan.** Find four printed markers, work out where the camera is, find blocks by
+colour, and trace their pixels back to the table. Test on drawings with known answers.
+
+**What was built.** `observe.py` turns a picture into positions:
+1. Four ArUco markers (square barcodes) tell it which pixel is which table point.
+2. From those it works out the camera's position and zoom.
+3. It corrects the room's tint by making the markers' paper white, then finds each
+   colour.
+4. A block is 4 cm tall, so its middle floats above the table. It follows the camera's
+   line of sight only down to 2 cm height, or every block would seem further away.
+
+`synthetic.py` draws the test pictures: slanted views from any side, dim, warm, cool and
+uneven light, shadows, blur, noise, lens bend and markers taped 1 mm off.
+
+**Left always means the ROBOT'S left.** Every picture says where that is, for example
+"Left = the ROBOT'S left, which is the RIGHT of this picture".
+
+**Commands:** `taskmaster markers`, `taskmaster teach --camera 0`,
+`taskmaster run --camera 0`, and without a webcam:
+`taskmaster teach --images examples/before.jpg examples/after.jpg`,
+`taskmaster eval camera`.
+
+**Output of `taskmaster eval camera`:**
+
+```
+Phase 4: positions from drawn pictures
+
+| condition | things found | median error (mm) | 95% within (mm) | worst (mm) |
+| --- | --- | --- | --- | --- |
+| camera 35 degrees up | 200/200 | 1.5 | 6.0 | 7.2 |
+| camera 50 degrees up | 200/200 | 1.4 | 4.7 | 5.8 |
+| camera 70 degrees up | 200/200 | 1.6 | 3.5 | 4.2 |
+| camera 88 degrees up | 200/200 | 3.3 | 7.4 | 10.4 |
+| normal light | 160/160 | 1.4 | 4.6 | 7.1 |
+| dim light | 160/160 | 1.7 | 6.2 | 10.0 |
+| warm light | 160/160 | 1.7 | 5.7 | 7.4 |
+| cool light | 160/160 | 2.0 | 6.7 | 10.4 |
+| uneven light | 160/160 | 1.6 | 5.7 | 8.2 |
+| all pictures | 800/800 | 1.7 | 6.1 | 10.4 |
+
+From pictures alone to a moved block:
+
+| goal type | success | rate [95% Wilson interval] | right goal | questions |
+| --- | --- | --- | --- | --- |
+| left_of | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 1.40 |
+| right_of | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 1.20 |
+| behind | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 1.20 |
+| in_front_of | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 0.90 |
+| near | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 1.30 |
+| in_bowl | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 1.00 |
+| at_position | 10/10 | 100.0% [72.2, 100.0] | 10/10 | 1.50 |
+| all | 70/70 | 100.0% [94.8, 100.0] | 70/70 | 1.21 |
+```
+
+**Bugs found on the way.** The first version lost whole pictures. First cause: blocks
+hid markers that were taped too close, so the markers moved 4 cm outwards. Second cause:
+far markers were too small to read, so the picture is now enlarged before searching.
+Also, markers in the right order but started from the wrong corner are now refused.
+
+**Known problems.**
+- NOT YET TESTED ON A REAL CAMERA. Do WEBCAM_CHECKLIST.md. The drawings do not have
+  reflections, patterned tables, hands, or strong lens distortion.
+- One marker taped a few centimetres off is usually not noticed.
+- From straight above, the error roughly doubles (about 3 mm in the middle case),
+  because a close wide camera and a far zoomed one take the same picture.
+- How a block is turned is not measured; the simulated blocks are always square on.
+
+**Questions you should be able to answer**
+1. Why do we need four markers and not two?
+2. Why would every block seem too far away if we ignored that blocks have height?
+3. Why does good accuracy on drawings not prove it works on your desk?
