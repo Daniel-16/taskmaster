@@ -8,6 +8,7 @@ the tables are computed by reading that file back.
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
@@ -32,7 +33,13 @@ Record = dict[str, Any]
 
 def run_parallel(job: Callable[[Any], Record], items: Iterable[Any]) -> list[Record]:
     """Run ``job`` over ``items`` on several cores. Results keep the input order."""
-    with ProcessPoolExecutor(WORKERS) as pool:
+    # One maths thread per process. Otherwise every worker starts four of its own
+    # and they spend their time fighting over the same cores.
+    for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+        os.environ.setdefault(variable, "1")
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload(["taskmaster.evaluate"])  # import once, not per worker
+    with ProcessPoolExecutor(WORKERS, mp_context=context) as pool:
         return list(pool.map(job, items, chunksize=4))
 
 

@@ -28,7 +28,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# loadfile: a file's tests stay together, so its simulated runs happen only once.
+addopts = "-q --dist loadfile"
 filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
