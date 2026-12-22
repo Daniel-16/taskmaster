@@ -11,7 +11,7 @@ that is not marked PASSED.
 | 3 Acting | PASSED |
 | 4 Webcam | PASSED on drawn pictures. NOT YET TESTED ON A REAL CAMERA |
 | 5 Evaluation | PASSED |
-| Final check | not started |
+| Final check | PASSED |
 
 **Hardware:** Intel i7-6600U (2 cores, 4 threads), 14 GB memory, no GPU,
 Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
@@ -401,7 +401,7 @@ must reach exactly the same decisions, and it does. A second test follows every 
 a learner holds and checks none leads to the person; a third leaks on purpose to
 prove that check can fail.
 
-**Commands:** `taskmaster eval methods` (about 7 minutes), `taskmaster eval report`
+**Commands:** `taskmaster eval methods` (several minutes), `taskmaster eval report`
 
 **Output of `taskmaster eval methods`:**
 
@@ -481,3 +481,32 @@ Each cell is 140 simulated people (20 per goal type). Brackets are 95% Wilson in
 2. "Best guess" understood 58% but succeeded in 61% with one demonstration. How can it
    succeed more often than it understands?
 3. What does the bracket in "58% [50, 66]" mean, and why would fewer people widen it?
+
+---
+
+## Final check
+
+**Plan.** Clone the repository into an empty folder, make a new virtual environment and
+follow the README literally, using plain `pip`.
+
+**What happened.** Installing took about a minute and a half. Every documented command
+that does not need a webcam was run. It found three things, all fixed:
+- `taskmaster run --viewer` did the task but then hung or crashed on exit. The window
+  draws on its own thread, and Python shut the graphics library down underneath it. We
+  now wait for that thread.
+- The example pictures were older than the drawing code; they were redrawn.
+- `markers.pdf` was not ignored by git.
+
+`taskmaster eval all` in the fresh copy took 8 min 48 s and reproduced all four logs (630
+records), REPORT.md and the chart byte for byte.
+
+**Tests on the final code:** 131 passed in 196 s (127 in the fresh copy, before
+`tests/test_cli.py` was added). After the viewer fix, `run --viewer` ended cleanly 3 times
+out of 3; before it, it hung or crashed 4 times out of 4 that day.
+
+**Worth knowing.** In the README's picture example, answering "that exact spot" ends in
+`blocked`, because another block is in the way on the new table. The other answers tried
+(in front of green, close to blue, left of green) end in `done`.
+
+**Not checked:** a real webcam, a printed marker sheet, Python 3.10, and the GitHub CI
+workflow, which runs only once this is pushed.

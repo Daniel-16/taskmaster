@@ -118,6 +118,9 @@ source .venv/bin/activate
 because it looks for the robot model relative to its own folder. `fetch_panda.sh`
 downloads only that model, not the very large collection it belongs to.
 
+Tested on Ubuntu 26.04 with Python 3.14. On 3.12 only the inference and question tests and
+one arm run were tried. Python 3.10 is set up in the CI file but has not been run yet.
+
 ## Try it
 
 **1. Teach it something.** A pretend person acts out a goal and answers the questions:
@@ -145,6 +148,9 @@ taskmaster teach --images examples/before.jpg examples/after.jpg
 taskmaster run --images examples/table.jpg
 ```
 
+If you answer "that exact spot", the arm reports `blocked`: on the new table another block
+is in the way there. That is the intended behaviour.
+
 **4. Use a webcam** (not yet tested on a real one, see
 [the checklist](WEBCAM_CHECKLIST.md)):
 
@@ -167,7 +173,8 @@ taskmaster eval report
 ```
 
 rebuilds every table and chart, and the results section above, from the logs. To run
-the experiments again as well (several minutes; the same seeds give the same runs):
+the experiments again as well (about 9 minutes on a 2-core laptop; the same seeds give the
+same runs):
 
 ```bash
 taskmaster eval all
