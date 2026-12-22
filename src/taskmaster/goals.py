@@ -152,15 +152,19 @@ def satisfied(goal: Goal, layout: Layout, slack: float = 0.0) -> bool:
     return along >= MIN_GAP - slack and along - sideways >= -2 * slack
 
 
+def mirrored(goal: Goal) -> Goal:
+    """The same goal told from the other block's side: "A left of B" -> "B right of A"."""
+    if goal.reference is None:
+        return goal
+    return Goal(MIRROR.get(goal.kind, goal.kind), goal.reference, goal.subject)
+
+
 def same_goal(a: Goal, b: Goal) -> bool:
     """Do two goals mean the same thing, even if worded differently?"""
     if a.kind == b.kind == "at_position":
         assert a.spot is not None and b.spot is not None
         return a.subject == b.subject and distance(a.spot, b.spot) <= AT_RADIUS
-    if a == b:
-        return True
-    swapped = a.subject == b.reference and a.reference == b.subject
-    return swapped and (a.kind == b.kind == "near" or MIRROR.get(a.kind) == b.kind)
+    return a == b or mirrored(a) == b
 
 
 # --------------------------------------------------------------------------- #

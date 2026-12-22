@@ -6,7 +6,7 @@ that is not marked PASSED.
 | Phase | Status |
 | --- | --- |
 | 0 Setup | PASSED |
-| 1 Inference | not started |
+| 1 Inference | PASSED |
 | 2 Asking | not started |
 | 3 Acting | not started |
 | 4 Webcam | not started |
@@ -26,6 +26,16 @@ Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
 - "Near" means block centres at most 12 cm apart. "At a position" means within
   3 cm. "In the bowl" uses lang2act's own 9 cm bowl radius.
 - The bowl is used only for `in_bowl`, never as the reference for "left of".
+- A goal must be true after AND not clearly true before, or it does not explain why
+  the person moved anything.
+- "Red left of blue" and "blue right of red" count as one goal.
+- Boundaries are 2 cm forgiving during inference (three times the error expected
+  when each coordinate is off by about 5 mm).
+- One goal at a time. If two blocks move, the system says so and still looks for a
+  single goal.
+- The simulated person puts the block anywhere that satisfies the goal, chosen
+  evenly at random, except that they never drop it in the bowl by accident. Exact-spot
+  goals are never on the patch of table where the bowl can be.
 
 ## Ideas (not built, outside the phases)
 
@@ -81,3 +91,77 @@ probably nudged it. The goal was still true, so they count.
 1. Why do we check the final table as well as whether every step succeeded?
 2. Why must lang2act be installed with `-e` (editable)?
 3. Why does `left_of` fail more often than `right_of`? (Hint: where is the bowl?)
+
+---
+
+## Phase 1: inference, no camera
+
+**Plan.** Represent a demonstration as two layouts. List every possible goal, rule
+out those that do not fit, rank the rest. Prove it on hand-written and random tables.
+
+**What was built.** `infer.py` works like a detective:
+1. List every goal that could be about the block that moved.
+2. Rule out any goal that is not true afterwards, or was already true before.
+3. Rank what is left. The fewer places a goal allows, the more convincing it is
+   that the block landed in one of them. The bowl covers a small part of the table,
+   so landing in it is strong evidence for "in the bowl".
+
+**Command:** `taskmaster teach --simulate near --demos 1 --seed 2`
+
+**Output:** (Phase 2 later added the question that follows this list.)
+
+```
+Positions are metres in the robot's frame; +y is the ROBOT'S left.
+
+Demonstration 1
+  bowl        (0.46, +0.26) -> (0.46, +0.26)
+  red_cube    (0.37, +0.06) -> (0.37, +0.06)
+  green_cube  (0.54, -0.20) -> (0.54, -0.20)
+  blue_cube   (0.36, -0.14) -> (0.38, -0.04)  <- moved
+
+Goals that fit, most likely first:
+   73.4%  blue close to red
+   16.5%  blue left of green
+   10.1%  blue at the spot (0.38, -0.04)
+
+(The simulated person secretly wanted: blue close to red)
+```
+
+The same person after a second demonstration (`--demos 2`):
+
+```
+Positions are metres in the robot's frame; +y is the ROBOT'S left.
+
+Demonstration 1
+  bowl        (0.46, +0.26) -> (0.46, +0.26)
+  red_cube    (0.37, +0.06) -> (0.37, +0.06)
+  green_cube  (0.54, -0.20) -> (0.54, -0.20)
+  blue_cube   (0.36, -0.14) -> (0.38, -0.04)  <- moved
+Demonstration 2
+  bowl        (0.43, +0.20) -> (0.43, +0.20)
+  red_cube    (0.59, +0.12) -> (0.59, +0.12)
+  green_cube  (0.45, +0.01) -> (0.45, +0.01)
+  blue_cube   (0.40, -0.26) -> (0.61, +0.06)  <- moved
+
+Goals that fit, most likely first:
+  100.0%  blue close to red
+
+(The simulated person secretly wanted: blue close to red)
+```
+
+**Bugs found on the way.**
+- The forgiveness at boundaries was too small for the noise and lost the true goal
+  once in 60 tries.
+- "At this spot" was given too much credit, so MORE demonstrations made `in_bowl`
+  worse. The gate tests missed it; a wider check on random tables did not. It is now
+  a regression test.
+- The simulated person could search forever for a table that suited their goal.
+
+**Known problems.** One demonstration is rarely enough: usually 3 or 4 goals fit.
+That is a fact about demonstrations, not a bug, and it is why Phase 2 exists.
+
+**Questions you should be able to answer**
+1. Why does "in the bowl" beat "left of blue" when a block lands in the bowl and
+   both are true?
+2. Why does "at this exact spot" always fit a single demonstration?
+3. Why must a goal be false BEFORE the move to count as an explanation?

@@ -22,7 +22,22 @@ from lang2act.skills import RELATIONS
 from lang2act.stats import wilson
 
 from . import act
-from .goals import DIRECTIONS, Goal, distance, nice, satisfied
+from .goals import (
+    BLOCK_SIZE,
+    BOWL,
+    BOWL_RADIUS,
+    DIRECTIONS,
+    WORK_X,
+    WORK_Y,
+    Goal,
+    Layout,
+    Spot,
+    distance,
+    is_free,
+    nice,
+    satisfied,
+)
+from .infer import Demonstration
 
 RESULTS = Path("results")
 #: One process per physical-ish core, leaving one free so the laptop stays usable.
@@ -93,7 +108,7 @@ def relation_trial(job: tuple[str, int]) -> Record:
     }
 
 
-def drop_spot_note(goal: Goal, start: act.Layout) -> str:
+def drop_spot_note(goal: Goal, start: Layout) -> str:
     """What lang2act's fixed 12 cm drop spot was closest to, to explain a failure."""
     (dx, dy), (x, y) = RELATIONS[goal.kind], start[str(goal.reference)]
     others = [name for name in start if name not in (goal.subject, goal.reference)]
@@ -123,3 +138,74 @@ def relations_report(out: Path = RESULTS) -> str:
     ]
     table = markdown_table(["relation", "success", "rate [95% Wilson interval]"], rows)
     return table + "\n\nFailures:\n" + ("\n".join(failures) or "- none")
+
+
+# --------------------------------------------------------------------------- #
+# Simulated tables and demonstrations
+# --------------------------------------------------------------------------- #
+
+BLOCKS = ("red_cube", "green_cube", "blue_cube")
+#: Where the bowl's centre can be, (low, high) in metres.
+BOWL_X = (0.42, 0.54)
+BOWL_Y = (0.18, 0.28)
+
+
+def random_layout(rng: np.random.Generator) -> dict[str, Spot]:
+    """A random table: three blocks at least 10 cm apart, and the bowl."""
+    layout: dict[str, Spot] = {BOWL: (float(rng.uniform(*BOWL_X)), float(rng.uniform(*BOWL_Y)))}
+    for name in BLOCKS:
+        while name not in layout:
+            spot = random_spot(rng)
+            clear_of_bowl = distance(spot, layout[BOWL]) > BOWL_RADIUS + 0.06
+            if clear_of_bowl and is_free(spot, layout, name, clearance=0.10):
+                layout[name] = spot
+    return layout
+
+
+def random_spot(rng: np.random.Generator) -> Spot:
+    return float(rng.uniform(*WORK_X)), float(rng.uniform(*WORK_Y))
+
+
+def random_goal(kind: str, rng: np.random.Generator) -> Goal:
+    subject, reference = (str(n) for n in rng.permutation(BLOCKS)[:2])
+    if kind == "in_bowl":
+        return Goal(kind, subject)
+    if kind == "at_position":
+        while True:
+            spot = random_spot(rng)
+            nearest_bowl = (float(np.clip(spot[0], *BOWL_X)), float(np.clip(spot[1], *BOWL_Y)))
+            # Keep off the bowl's patch, or on most tables the spot would be taken.
+            if distance(spot, nearest_bowl) > BOWL_RADIUS + BLOCK_SIZE:
+                return Goal(kind, subject, spot=spot)
+    return Goal(kind, subject, reference)
+
+
+def demonstrate(goal: Goal, rng: np.random.Generator, noise: float = 0.0) -> Demonstration:
+    """A person with ``goal`` in mind acts it out once on a fresh random table.
+
+    They start from a table where the goal is not yet true and put the block
+    down anywhere that makes it true. ``noise`` is the camera's error in metres
+    (one standard deviation), added to every position in both pictures.
+    """
+    for _ in range(1000):
+        before = random_layout(rng)
+        if satisfied(goal, before):
+            continue
+        for _ in range(200):
+            spot = random_spot(rng)
+            if goal.kind == "at_position":  # aim at the spot, within about 5 mm
+                assert goal.spot is not None
+                spot = (goal.spot[0] + rng.normal(0, 0.005), goal.spot[1] + rng.normal(0, 0.005))
+            after = {**before, goal.subject: spot}
+            if goal.kind != "in_bowl" and satisfied(Goal("in_bowl", goal.subject), after):
+                continue  # nobody who means "left of blue" drops it in the bowl
+            if satisfied(goal, after) and is_free(spot, before, goal.subject):
+                return Demonstration(jitter(before, rng, noise), jitter(after, rng, noise))
+    raise RuntimeError(f"no random table allows anyone to demonstrate {goal}")
+
+
+def jitter(layout: Layout, rng: np.random.Generator, noise: float) -> dict[str, Spot]:
+    return {
+        name: (float(x + rng.normal(0, noise)), float(y + rng.normal(0, noise)))
+        for name, (x, y) in layout.items()
+    }
