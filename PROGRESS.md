@@ -10,7 +10,7 @@ that is not marked PASSED.
 | 2 Asking | PASSED |
 | 3 Acting | PASSED |
 | 4 Webcam | PASSED on drawn pictures. NOT YET TESTED ON A REAL CAMERA |
-| 5 Evaluation | not started |
+| 5 Evaluation | PASSED |
 | Final check | not started |
 
 **Hardware:** Intel i7-6600U (2 cores, 4 threads), 14 GB memory, no GPU,
@@ -48,12 +48,17 @@ Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
 - For the camera, the "bowl" is a flat printed magenta disc. Magenta, because wooden
   tables and skin look too much like yellow or orange.
 - Real blocks are assumed to be 4 cm cubes, one each of red, green and blue.
+- The four methods and the 10% plausibility limit were fixed before the full Phase 5 run
+  and not changed after seeing its results.
 
 ## Ideas (not built, outside the phases)
 
 - Learn goals about several blocks at once ("red left of blue AND green in bowl").
 - "Near the bowl", "between two blocks", "in a line".
 - Move a blocking block out of the way instead of reporting it.
+- Turn the gripper when a neighbour or the bowl's rim is in the way.
+- A less tidy simulated person: wrong answers, "I don't know", favourite distances.
+- Detect how a block is turned.
 
 ---
 
@@ -372,3 +377,107 @@ Also, markers in the right order but started from the wrong corner are now refus
 1. Why do we need four markers and not two?
 2. Why would every block seem too far away if we ignored that blocks have height?
 3. Why does good accuracy on drawings not prove it works on your desk?
+
+---
+
+## Phase 5: evaluation
+
+**Plan.** Give a simulated person a hidden goal. Try four ways of learning it with 1 to 5
+demonstrations, on a table nobody has seen. Log everything; build tables only from logs.
+
+**What was built.**
+- `SimulatedUser` keeps the goal private. The learner is only handed demonstrations and
+  plain answers ("0", "1", "neither").
+- Every method gets the same demonstrations and the same test table, so a difference
+  comes from the method and not from luck.
+- A wrong goal is counted apart from an arm failure, and a wrong goal that satisfied the
+  person by chance is counted as "lucky", not as understanding.
+- `taskmaster eval report` rebuilds REPORT.md, the chart and the README's results
+  section from the logs without running anything.
+
+**How we know the hidden goal cannot leak.** A test gives a SEPARATE program only the
+demonstrations and the answers, in which the simulated person does not even exist. It
+must reach exactly the same decisions, and it does. A second test follows every reference
+a learner holds and checks none leads to the person; a third leaks on purpose to
+prove that check can fail.
+
+**Commands:** `taskmaster eval methods` (about 7 minutes), `taskmaster eval report`
+
+**Output of `taskmaster eval methods`:**
+
+```
+Phase 5: when should a robot ask?
+
+Each cell is 140 simulated people (20 per goal type). Brackets are 95% Wilson intervals.
+
+**Goal accuracy:** did it understand what the person wanted?
+
+| method | 1 demo | 2 demos | 3 demos | 4 demos | 5 demos |
+| --- | --- | --- | --- | --- | --- |
+| copy position | 14% [9, 21] | 14% [9, 21] | 14% [9, 21] | 14% [9, 21] | 14% [9, 21] |
+| best guess | 58% [50, 66] | 82% [75, 88] | 96% [92, 98] | 100% [97, 100] | 100% [97, 100] |
+| always ask | 100% [97, 100] | 100% [97, 100] | 100% [97, 100] | 100% [97, 100] | 100% [97, 100] |
+| ask when unsure | 99% [95, 100] | 99% [95, 100] | 100% [97, 100] | 100% [97, 100] | 100% [97, 100] |
+
+**Task success:** was the person's real goal true on the new table afterwards?
+
+| method | 1 demo | 2 demos | 3 demos | 4 demos | 5 demos |
+| --- | --- | --- | --- | --- | --- |
+| copy position | 31% [24, 39] | 30% [23, 38] | 33% [26, 41] | 29% [22, 37] | 33% [26, 41] |
+| best guess | 61% [53, 69] | 84% [77, 89] | 96% [92, 98] | 99% [96, 100] | 99% [96, 100] |
+| always ask | 99% [96, 100] | 99% [96, 100] | 99% [96, 100] | 99% [96, 100] | 99% [96, 100] |
+| ask when unsure | 99% [95, 100] | 98% [94, 99] | 99% [96, 100] | 99% [96, 100] | 99% [96, 100] |
+
+**Questions asked** per person, on average (with a 95% interval of the mean).
+
+| method | 1 demo | 2 demos | 3 demos | 4 demos | 5 demos |
+| --- | --- | --- | --- | --- | --- |
+| copy position | 0.00 ±0.00 | 0.00 ±0.00 | 0.00 ±0.00 | 0.00 ±0.00 | 0.00 ±0.00 |
+| best guess | 0.00 ±0.00 | 0.00 ±0.00 | 0.00 ±0.00 | 0.00 ±0.00 | 0.00 ±0.00 |
+| always ask | 1.30 ±0.08 | 1.04 ±0.03 | 1.03 ±0.03 | 1.01 ±0.01 | 1.00 ±0.00 |
+| ask when unsure | 1.26 ±0.09 | 0.46 ±0.09 | 0.13 ±0.06 | 0.04 ±0.03 | 0.01 ±0.01 |
+
+**What happened to each run,** all numbers of demonstrations together. A lucky wrong goal misunderstood the person but satisfied them by chance.
+
+| method | success | right goal, arm failed | wrong goal, lucky | wrong goal | no goal | total |
+| --- | --- | --- | --- | --- | --- | --- |
+| copy position | 99 | 1 | 119 | 481 | 0 | 700 |
+| best guess | 607 | 4 | 9 | 80 | 0 | 700 |
+| always ask | 695 | 5 | 0 | 0 | 0 | 700 |
+| ask when unsure | 691 | 5 | 1 | 3 | 0 | 700 |
+
+**Goal accuracy by goal type** with one demonstration.
+
+| goal type | copy position | best guess | always ask | ask when unsure |
+| --- | --- | --- | --- | --- |
+| left_of | 0/20 | 5/20 | 20/20 | 19/20 |
+| right_of | 0/20 | 11/20 | 20/20 | 20/20 |
+| behind | 0/20 | 14/20 | 20/20 | 20/20 |
+| in_front_of | 0/20 | 16/20 | 20/20 | 20/20 |
+| near | 0/20 | 14/20 | 20/20 | 19/20 |
+| in_bowl | 0/20 | 20/20 | 20/20 | 20/20 |
+| at_position | 20/20 | 1/20 | 20/20 | 20/20 |
+```
+
+**In plain words.**
+- One demonstration plus one or two questions is worth about four demonstrations.
+- Asking only when unsure is not better at understanding than always asking. It saves
+  questions: nearly none are needed after three demonstrations.
+- Guessing without asking is fine from about three demonstrations on.
+- Copying the position is only right when the person really meant that exact spot.
+
+**Known problems.**
+- The simulated person is honest, consistent, and places blocks evenly at random, which
+  is exactly what the inference assumes. Real people will do worse. This also makes
+  "always ask" nearly perfect by design.
+- Our method was confident and wrong 4 times in 700. Each time it asked nothing.
+- The arm failed on 2 of 140 tables. On one, the block stood 15 cm from the bowl and an
+  open gripper finger hit the rim on the way down (`motion_error`). On the other,
+  only the copying method failed: its spot was slightly off, so a block just outside the
+  real spot looked "already done". Turning the gripper would fix the first.
+
+**Questions you should be able to answer**
+1. Why must all four methods see the same demonstrations and the same table?
+2. "Best guess" understood 58% but succeeded in 61% with one demonstration. How can it
+   succeed more often than it understands?
+3. What does the bracket in "58% [50, 66]" mean, and why would fewer people widen it?

@@ -603,6 +603,49 @@ def methods_report(out: Path = RESULTS) -> str:
     return "\n\n".join(parts)
 
 
+def methods_findings(out: Path = RESULTS) -> str:
+    """The main results as sentences. The numbers are filled in from the log."""
+    runs = flatten(read_log("methods", out))
+
+    def cell(method: str, demos: int) -> list[Record]:
+        return [r for r in runs if r["method"] == method and r["demos"] == demos]
+
+    def right(method: str, demos: int) -> str:
+        return rate(cell(method, demos), "right_goal").pct(0)
+
+    def asked(method: str, demos: int) -> str:
+        rows = cell(method, demos)
+        return f"{sum(len(r['answers']) for r in rows) / len(rows):.2f}"
+
+    ours, guess, always = "ask when unsure", "best guess", "always ask"
+    target = rate(cell(ours, 1), "right_goal").point
+    enough = [
+        n for n in range(1, MAX_DEMOS + 1) if rate(cell(guess, n), "right_goal").point >= target
+    ]
+    wrong = [r for r in runs if r["method"] == ours and r["chosen"] and not r["right_goal"]]
+    # Several methods reach the same goal on the same table; count each table once.
+    correct = {(r["kind"], r["seed"]) for r in runs if r["right_goal"]}
+    broken = {(r["kind"], r["seed"]) for r in runs if r["right_goal"] and not r["success"]}
+    lines = [
+        f"From ONE demonstration, guessing understood {right(guess, 1)} of people. Asking when "
+        f"unsure understood {right(ours, 1)}, for {asked(ours, 1)} questions per person.",
+        f"Without any questions, matching that took {enough[0]} demonstrations."
+        if enough
+        else f"Without any questions, even {MAX_DEMOS} demonstrations did not match that.",
+        f"Asking when unsure needs fewer questions as it sees more: {asked(ours, 1)} per person "
+        f"after one demonstration, {asked(ours, 2)} after two, {asked(ours, 3)} after three. "
+        f"Always asking still costs {asked(always, 3)} after three.",
+        f"Asking when unsure did not understand people better than always asking: "
+        f"{right(ours, 1)} against {right(always, 1)} after one demonstration. What it saves is "
+        "questions.",
+        f"Not asking has a price: our method was confident and wrong in {len(wrong)} of "
+        f"{len([r for r in runs if r['method'] == ours])} runs.",
+        f"The arm is not the bottleneck. Given the right goal, it failed on {len(broken)} of "
+        f"{len(correct)} tables.",
+    ]
+    return "\n".join(f"- {line}" for line in lines)
+
+
 def methods_chart(out: Path = RESULTS) -> Path:
     """Three small charts: understanding, success, and what it cost in questions."""
     runs = flatten(read_log("methods", out))
@@ -688,3 +731,53 @@ def write_report(out: Path = RESULTS) -> Path:
     path = out / "REPORT.md"
     path.write_text("\n\n".join(parts) + "\n")
     return path
+
+
+README_START, README_END = "<!-- results:start -->", "<!-- results:end -->"
+
+
+def readme_results(out: Path = RESULTS) -> str:
+    """The README's results section, computed from the logs like everything else."""
+
+    def share(name: str, rows: Sequence[Record]) -> str:
+        found = rate(rows, "success")
+        return f"| {name} | {found.k}/{found.n} | {found.pct()} |"
+
+    acting, camera = read_log("acting", out), read_log("camera", out)
+    pictures = [r for r in camera if r["test"] == "position"]
+    errors = [e for r in pictures for e in r["error_mm"].values()]
+    found = [e for e in errors if e is not None]
+    middle, high = np.percentile(found, [50, 95])
+    return "\n\n".join(
+        [
+            "**What we found**",
+            methods_findings(out),
+            methods_report(out),
+            "![Goal accuracy, task success and questions by method](results/methods.png)",
+            "**The parts on their own**",
+            "| what | success | rate [95% Wilson interval] |\n| --- | --- | --- |\n"
+            + "\n".join(
+                [
+                    share("lang2act's four relations, unchanged", read_log("relations", out)),
+                    share("one demonstration, questions, then the arm", acting),
+                    share(
+                        "the same, seeing only drawn pictures",
+                        [r for r in camera if r["test"] == "picture_to_arm"],
+                    ),
+                ]
+            ),
+            f"**Camera, on {len(pictures)} drawn pictures (not a real camera):** found "
+            f"{len(found)} of {len(errors)} objects; median error {middle:.1f} mm, 95% within "
+            f"{high:.1f} mm, worst {max(found):.1f} mm.",
+        ]
+    )
+
+
+def update_readme(readme: Path = Path("README.md"), out: Path = RESULTS) -> bool:
+    """Replace the marked results section. Returns False if there is no such section."""
+    text = readme.read_text() if readme.exists() else ""
+    if README_START not in text or README_END not in text:
+        return False
+    before, after = text.split(README_START)[0], text.split(README_END)[1]
+    readme.write_text(f"{before}{README_START}\n{readme_results(out)}\n{README_END}{after}")
+    return True

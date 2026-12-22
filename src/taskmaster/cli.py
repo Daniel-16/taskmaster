@@ -193,16 +193,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
     from . import evaluate
 
     out = Path(args.out)
-    names = list(evaluate.EXPERIMENTS) if args.experiment == "all" else [args.experiment]
+    names = [args.experiment]
+    if args.experiment in ("all", "report"):
+        names = list(evaluate.EXPERIMENTS) if args.experiment == "all" else []
     for name in names:
-        if name == "report":
-            print(f"Wrote {evaluate.write_report(out)}")
-            continue
         run, report, title = evaluate.EXPERIMENTS[name]
         run(args.seeds, out) if args.seeds else run(out=out)
         print(f"{title}\n\n{report(out)}\n")
-    if args.experiment == "all":
-        print(f"Wrote {evaluate.write_report(out)}")
+    if args.experiment in ("all", "report"):
+        print(f"Wrote {evaluate.write_report(out)} and {out / 'methods.png'}")
+        if out == evaluate.RESULTS and evaluate.update_readme():
+            print("Updated the results section of README.md")
     return 0
 
 
