@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
+import threading
 from pathlib import Path
 
 import cv2
@@ -138,6 +141,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     robot = evaluate.shared_robot(blocks)
     # The simulator always has a bowl. If none was seen, park it out of the way.
     start = {BOWL: (0.0, 0.42), **seen}
+    already_running = set(threading.enumerate())
     robot.hooks = make_hooks(robot.model, robot.data, viewer=args.viewer)
     try:
         act.set_layout(robot, start)
@@ -147,7 +151,24 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"Result: {outcome.status}. {outcome.reason}".rstrip())
     finally:
         robot.close()
-    return 0 if outcome.ok else 1
+    status = 0 if outcome.ok else 1
+    wait_for_window(set(threading.enumerate()) - already_running, status)
+    return status
+
+
+def wait_for_window(threads: set[threading.Thread], status: int) -> None:
+    """Let MuJoCo's window finish drawing before Python shuts down.
+
+    The window draws on its own thread. If the program ends while it is still
+    drawing, the graphics library is pulled away underneath it, and the program
+    crashes or hangs after its work is done. If the thread will not stop, leave at
+    once, skipping the clean-up that would hang.
+    """
+    for thread in threads:
+        thread.join(timeout=3)
+    if any(thread.is_alive() for thread in threads):
+        sys.stdout.flush()
+        os._exit(status)
 
 
 def cmd_teach(args: argparse.Namespace) -> int:
