@@ -8,7 +8,7 @@ that is not marked PASSED.
 | 0 Setup | PASSED |
 | 1 Inference | PASSED |
 | 2 Asking | PASSED |
-| 3 Acting | not started |
+| 3 Acting | PASSED |
 | 4 Webcam | not started |
 | 5 Evaluation | not started |
 | Final check | not started |
@@ -39,6 +39,10 @@ Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
 - A goal is "plausible" if it is at least a tenth as likely as the best one.
 - A question names at most two things. After two "I don't know"s it stops asking and
   requests another demonstration. After "neither", a lone leftover must be confirmed.
+- The arm drops a block at the free spot closest to the natural one (12 cm to the
+  side, or 10 cm for "near"), keeping 8 cm between block centres for its fingers.
+- Test tables are random, but never ones where the goal is already true or where no
+  free spot could satisfy it. Those cases have their own tests.
 
 ## Ideas (not built, outside the phases)
 
@@ -223,3 +227,67 @@ answers truthfully and never says "I don't know"; a real one will not be so tidy
 1. Why is a question with a predictable answer a waste of the person's time?
 2. What is the difference between answering "neither" and "I don't know"?
 3. Why does a leftover goal have to be confirmed after a "neither"?
+
+---
+
+## Phase 3: acting
+
+**Plan.** Pick a free, reachable spot that satisfies the goal, hand lang2act a
+validated plan, then check the table. Return a named reason for everything that
+cannot be done.
+
+**What was built.** `act.py` turns a goal into a place to put the block.
+- `TaskSkills` extends lang2act's `Skills` so `place` can aim at any position. To
+  lang2act's validator the chosen spot looks like one more named place.
+- "Can I reach it?" is answered by inverse kinematics: working backwards from where
+  the hand must be to the seven joint angles that put it there. No solution means
+  out of reach.
+- Everything else gets a clear answer instead of a crash: `already_done`, `blocked`,
+  `out_of_reach`, `missing`, `not_clear`, `arm_failed`.
+
+**Commands:** `taskmaster eval acting`, or by hand: `taskmaster teach ...` and then
+`taskmaster run` (add `--viewer` to watch the arm).
+
+**Output of `taskmaster eval acting`** (one demonstration each, 5 mm of noise):
+
+```
+| goal type | success | rate [95% Wilson interval] | right goal | right goal, arm failed | questions per run |
+| --- | --- | --- | --- | --- | --- |
+| left_of | 20/20 | 100.0% [83.9, 100.0] | 20/20 | 0 | 1.40 |
+| right_of | 20/20 | 100.0% [83.9, 100.0] | 20/20 | 0 | 1.25 |
+| behind | 20/20 | 100.0% [83.9, 100.0] | 20/20 | 0 | 1.10 |
+| in_front_of | 20/20 | 100.0% [83.9, 100.0] | 20/20 | 0 | 0.80 |
+| near | 19/20 | 95.0% [76.4, 99.1] | 19/20 | 0 | 0.95 |
+| in_bowl | 20/20 | 100.0% [83.9, 100.0] | 20/20 | 0 | 1.05 |
+| at_position | 19/20 | 95.0% [76.4, 99.1] | 20/20 | 1 | 1.65 |
+| all | 138/140 | 98.6% [94.9, 99.6] | 139/140 | 1 | 1.17 |
+
+Failures:
+- near seed 7: wanted green close to red, chose green behind red, done 
+- at_position seed 8: wanted red at the spot (0.57, 0.02), chose red at the spot (0.57, 0.01), blocked There is no free space to put red at the spot (0.57, 0.01).
+```
+
+**Output of `taskmaster run`:**
+
+```
+Goal: blue left of green
+Table before and after
+  red_cube    (0.42, -0.05) -> (0.42, -0.05)
+  green_cube  (0.35, -0.24) -> (0.35, -0.24)
+  blue_cube   (0.53, -0.07) -> (0.35, -0.12)  <- moved
+  bowl        (0.52, +0.23) -> (0.52, +0.23)
+Result: done.
+```
+
+No goal type is below 80%. The `near` miss was a confident wrong guess: "behind" fitted
+the single demonstration much better, so it never asked. The `at_position` miss was
+refused as blocked: the learned spot was 1 cm off, just enough to be too close to a
+neighbouring block.
+
+**Known problems.** The arm assumes blocks are lined up with the table; it does not
+plan around obstacles, it simply carries blocks above them.
+
+**Questions you should be able to answer**
+1. What is inverse kinematics, and how does it tell us something is out of reach?
+2. Why does "at this exact position" get blocked more easily than "left of"?
+3. Why does the arm act on what it SAW rather than on the simulator's true positions?

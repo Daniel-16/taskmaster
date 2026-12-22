@@ -12,6 +12,7 @@ import multiprocessing
 import os
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +23,13 @@ from lang2act.skills import RELATIONS
 from lang2act.stats import wilson
 
 from . import act
-from .ask import Answer, Question
+from .ask import Answer, Dialogue, Question, converse
 from .goals import (
     BLOCK_SIZE,
     BOWL,
     BOWL_RADIUS,
     DIRECTIONS,
+    KINDS,
     WORK_X,
     WORK_Y,
     Goal,
@@ -36,9 +38,10 @@ from .goals import (
     distance,
     is_free,
     nice,
+    same_goal,
     satisfied,
 )
-from .infer import Demonstration
+from .infer import Demonstration, infer
 
 RESULTS = Path("results")
 #: One process per physical-ish core, leaving one free so the laptop stays usable.
@@ -232,3 +235,92 @@ class SimulatedUser:
             if option.covers(self.__goal):
                 return number
         return "neither"
+
+
+# --------------------------------------------------------------------------- #
+# Phase 3: demonstration -> question -> arm
+# --------------------------------------------------------------------------- #
+
+#: Camera error assumed in simulated demonstrations: 5 mm on every coordinate.
+NOISE = 0.005
+
+
+@lru_cache(maxsize=1)
+def shared_robot() -> Robot:
+    """One simulated robot per process. ``set_layout`` fully resets it every time."""
+    return Robot.from_config(SceneConfig(cube_colors=tuple(nice(b) for b in BLOCKS)))
+
+
+def fresh_table(goal: Goal, rng: np.random.Generator) -> dict[str, Spot]:
+    """A new random table where ``goal`` is not already true but is possible.
+
+    "Possible" means some free spot would satisfy it. Tables where it is impossible
+    would measure our luck, not our method; they have their own tests.
+    """
+    for _ in range(1000):
+        layout = random_layout(rng)
+        if not satisfied(goal, layout) and act.possible_spots(goal, layout):
+            return layout
+    raise RuntimeError(f"no random table allows {goal}")
+
+
+def acting_trial(job: tuple[str, int]) -> Record:
+    """One full run: a person shows once, answers questions, the arm does it elsewhere."""
+    kind, seed = job
+    rng = np.random.default_rng([3, KINDS.index(kind), seed])
+    wanted = random_goal(kind, rng)
+    person = SimulatedUser(wanted, rng, noise=NOISE)
+    table = fresh_table(wanted, rng)
+
+    dialogue = Dialogue(infer([person.demonstrate()]))
+    decision = converse(dialogue, person.answer)
+    robot = shared_robot()
+    act.set_layout(robot, table)
+    outcome = act.achieve(robot, decision)
+    end = act.read_layout(robot)
+    return {
+        "kind": kind,
+        "seed": seed,
+        "wanted": wanted.to_dict(),
+        "chosen": decision.goal.to_dict() if decision.goal else None,
+        "right_goal": decision.goal is not None and same_goal(decision.goal, wanted),
+        "questions": dialogue.questions_asked,
+        "status": outcome.status,
+        "reason": outcome.reason,
+        "success": satisfied(wanted, end),
+        "start": table,
+        "end": end,
+    }
+
+
+def run_acting(seeds: int = 20, out: Path = RESULTS) -> list[Record]:
+    records = run_parallel(acting_trial, [(kind, seed) for kind in KINDS for seed in range(seeds)])
+    write_log("acting", records, out)
+    return records
+
+
+def acting_report(out: Path = RESULTS) -> str:
+    records = read_log("acting", out)
+    rows = []
+    for kind in (*KINDS, "all"):
+        group = [r for r in records if kind in (r["kind"], "all")]
+        wins = sum(r["success"] for r in group)
+        rows.append(
+            [
+                kind,
+                f"{wins}/{len(group)}",
+                wilson(wins, len(group)).pct(),
+                f"{sum(r['right_goal'] for r in group)}/{len(group)}",
+                f"{sum(r['right_goal'] and not r['success'] for r in group)}",
+                f"{sum(r['questions'] for r in group) / len(group):.2f}",
+            ]
+        )
+    header = ["goal type", "success", "rate [95% Wilson interval]", "right goal"]
+    table = markdown_table([*header, "right goal, arm failed", "questions per run"], rows)
+    failures = [
+        f"- {r['kind']} seed {r['seed']}: wanted {Goal.from_dict(r['wanted'])}, chose "
+        f"{Goal.from_dict(r['chosen']) if r['chosen'] else 'nothing'}, {r['status']} {r['reason']}"
+        for r in records
+        if not r["success"]
+    ]
+    return table + "\n\nFailures:\n" + ("\n".join(failures) or "- none")
