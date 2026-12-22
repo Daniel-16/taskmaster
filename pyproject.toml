@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "taskmaster"
+version = "0.1.0"
+description = "A robot that learns what you want by watching you, and asks when it is not sure."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Daniel Oloruntoba" }]
+# lang2act is also required, but it is a git submodule that must be installed in
+# editable mode first: pip install -e third_party/lang2act
+dependencies = [
+    "numpy>=1.24",
+    "opencv-python>=4.8",  # webcam, ArUco markers, colour detection
+    "matplotlib>=3.8",     # charts
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "pytest-xdist>=3.5", "ruff>=0.4"]
+
+[project.scripts]
+taskmaster = "taskmaster.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["third_party"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
