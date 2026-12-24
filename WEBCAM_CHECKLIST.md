@@ -1,9 +1,9 @@
 # Webcam checklist
 
-**Status: PARTLY TRIED.** The owner's laptop camera opens and sends pictures. In a real
-picture from it, the program found the paper and all three bottle caps, and named them
-correctly. A whole lesson was only played with that one picture, by cutting out the caps
-and moving them. It has not been done with real hands yet. Allow about 15 minutes.
+**Status: TRIED BY THE OWNER, NOT MEASURED.** The owner tested `taskmaster watch` with a real
+webcam and real hands, and reported on 2026-12-24 that it worked. No lesson was logged, and
+the ruler table in step 5 has not been filled in. Lessons are saved from now on. Allow about
+15 minutes.
 
 ## You need
 - **One blank sheet of A4 paper**, and some tape. (Not US Letter: the sizes differ.)
@@ -40,6 +40,8 @@ and moving them. It has not been done with real hands yet. Allow about 15 minute
 - [ ] Lean over so that your shadow falls on them. Are they still found, with the same names?
 
 ## 4. Let it watch you
+- [ ] Before you move anything, say with the number keys what you have in mind. It is only saved
+      to compare with later; the robot is not told.
 - [ ] Move one thing and take your hand away. Does it notice within about two seconds, and
       name the right one? It should do nothing while your hand is still there.
 - [ ] A second window opens and the arm copies you, starting from your old table.
@@ -48,6 +50,8 @@ and moving them. It has not been done with real hands yet. Allow about 15 minute
       with the right thing?
 - [ ] If it never notices: is something flickering or moving on the paper? If it notices
       too early: move without pausing for more than a second.
+- [ ] Press q. The terminal says how many lessons were saved in
+      `results/real_people/runs.jsonl`. `taskmaster eval report` puts them in the README.
 
 ## 5. Measure the error with a ruler
 The window shows each thing's position in the ARM'S metres, which are 4/3 of yours. Put the

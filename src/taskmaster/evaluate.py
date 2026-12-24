@@ -2,7 +2,8 @@
 
 Rule for this file: a number is only ever printed from a log on disk. Each
 experiment writes one JSON line per trial to ``results/<name>/runs.jsonl``, and
-the tables are computed by reading that file back.
+the tables are computed by reading that file back. The people in the experiments are
+simulated. Lessons with real people come from ``taskmaster watch`` and are kept apart.
 """
 
 from __future__ import annotations
@@ -75,6 +76,26 @@ def write_log(name: str, records: list[Record], out: Path = RESULTS) -> Path:
 
 def read_log(name: str, out: Path = RESULTS) -> list[Record]:
     return [json.loads(line) for line in (out / name / "runs.jsonl").read_text().splitlines()]
+
+
+#: Lessons with real people. Not an experiment: ``taskmaster watch`` adds to this log.
+REAL_PEOPLE = "real_people"
+
+
+def save_lesson(record: Record, out: Path = RESULTS) -> None:
+    """Add one lesson with a real person to the log. Earlier lessons are never touched."""
+    path = out / REAL_PEOPLE / "runs.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as log:
+        log.write(json.dumps(record) + "\n")
+
+
+def real_lessons(out: Path = RESULTS) -> list[Record]:
+    return read_log(REAL_PEOPLE, out) if (out / REAL_PEOPLE / "runs.jsonl").exists() else []
+
+
+def people_so_far(out: Path = RESULTS) -> int:
+    return max((r["person"] for r in real_lessons(out)), default=0)
 
 
 def markdown_table(header: list[str], rows: list[list[str]]) -> str:
@@ -627,15 +648,16 @@ def methods_findings(out: Path = RESULTS) -> str:
     correct = {(r["kind"], r["seed"]) for r in runs if r["right_goal"]}
     broken = {(r["kind"], r["seed"]) for r in runs if r["right_goal"] and not r["success"]}
     lines = [
-        f"From ONE demonstration, guessing understood {right(guess, 1)} of people. Asking when "
-        f"unsure understood {right(ours, 1)}, for {asked(ours, 1)} questions per person.",
+        f"From ONE demonstration, guessing understood {right(guess, 1)} of simulated people. "
+        f"Asking when unsure understood {right(ours, 1)} of simulated people, for "
+        f"{asked(ours, 1)} questions per person.",
         f"Without any questions, matching that took {enough[0]} demonstrations."
         if enough
         else f"Without any questions, even {MAX_DEMOS} demonstrations did not match that.",
         f"Asking when unsure needs fewer questions as it sees more: {asked(ours, 1)} per person "
         f"after one demonstration, {asked(ours, 2)} after two, {asked(ours, 3)} after three. "
         f"Always asking still costs {asked(always, 3)} after three.",
-        f"Asking when unsure did not understand people better than always asking: "
+        f"Asking when unsure did not understand simulated people better than always asking: "
         f"{right(ours, 1)} against {right(always, 1)} after one demonstration. What it saves is "
         "questions.",
         f"Not asking has a price: our method was confident and wrong in {len(wrong)} of "
@@ -733,7 +755,48 @@ def write_report(out: Path = RESULTS) -> Path:
     return path
 
 
+def people_report(out: Path = RESULTS) -> str:
+    """How it did with real people, from the log that ``taskmaster watch`` writes."""
+    lessons = real_lessons(out)
+    done = [r for r in lessons if r["finished"]]
+    stopped = len(lessons) - len(done)
+    if not done:
+        return "No finished lessons with real people have been recorded yet."
+
+    def right(lesson: Record) -> bool:
+        wanted, learned = lesson["wanted"], lesson["learned"]
+        return bool(
+            wanted and learned and same_goal(Goal.from_dict(wanted), Goal.from_dict(learned))
+        )
+
+    correct = wilson(sum(map(right, done)), len(done))
+    parts = [
+        markdown_table(
+            ["with real people", "result"],
+            [
+                ["people", str(len({r["person"] for r in done}))],
+                ["lessons", str(len(done))],
+                ["goal was right", f"{correct.k}/{correct.n} = {correct.pct()}"],
+                [
+                    "questions per lesson, on average",
+                    f"{sum(r['questions'] for r in done) / len(done):.2f}",
+                ],
+            ],
+        ),
+        "The bracket is a 95% Wilson interval. It treats every lesson as independent, so with "
+        "several lessons by the same person the real uncertainty is larger.",
+    ]
+    if stopped:
+        parts.append(
+            f"{stopped} more lesson{'s were' if stopped > 1 else ' was'} stopped by the person "
+            "before the program had settled on a goal, and cannot be judged."
+        )
+    return "\n\n".join(parts)
+
+
 README_START, README_END = "<!-- results:start -->", "<!-- results:end -->"
+#: Real people have their own markers, outside those of the simulated results.
+PEOPLE_START, PEOPLE_END = "<!-- people:start -->", "<!-- people:end -->"
 
 
 def readme_results(out: Path = RESULTS) -> str:
@@ -750,7 +813,7 @@ def readme_results(out: Path = RESULTS) -> str:
     middle, high = np.percentile(found, [50, 95])
     return "\n\n".join(
         [
-            "**What we found**",
+            "**What we found, with simulated people**",
             methods_findings(out),
             methods_report(out),
             "![Goal accuracy, task success and questions by method](results/methods.png)",
@@ -774,10 +837,17 @@ def readme_results(out: Path = RESULTS) -> str:
 
 
 def update_readme(readme: Path = Path("README.md"), out: Path = RESULTS) -> bool:
-    """Replace the marked results section. Returns False if there is no such section."""
+    """Replace the marked results sections. Returns False if the main one is missing."""
     text = readme.read_text() if readme.exists() else ""
     if README_START not in text or README_END not in text:
         return False
-    before, after = text.split(README_START)[0], text.split(README_END)[1]
-    readme.write_text(f"{before}{README_START}\n{readme_results(out)}\n{README_END}{after}")
+    text = _between(README_START, README_END, text, readme_results(out))
+    if PEOPLE_START in text and PEOPLE_END in text:
+        text = _between(PEOPLE_START, PEOPLE_END, text, people_report(out))
+    readme.write_text(text)
     return True
+
+
+def _between(start: str, end: str, text: str, new: str) -> str:
+    before, after = text.split(start)[0], text.split(end)[1]
+    return f"{before}{start}\n{new}\n{end}{after}"

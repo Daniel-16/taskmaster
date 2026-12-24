@@ -12,7 +12,7 @@ understand what a person wants?
 
 ## Results
 
-Four ways of learning are compared, using a simulated person with a hidden goal:
+Four ways of learning are compared, using **simulated people**, each with a hidden goal:
 
 - **copy position:** put the block exactly where the person last put it
 - **best guess:** pick the most likely goal and never ask
@@ -20,12 +20,12 @@ Four ways of learning are compared, using a simulated person with a hidden goal:
 - **ask when unsure:** our method; ask only while several goals are plausible
 
 <!-- results:start -->
-**What we found**
+**What we found, with simulated people**
 
-- From ONE demonstration, guessing understood 58% [50, 66] of people. Asking when unsure understood 99% [95, 100], for 1.26 questions per person.
+- From ONE demonstration, guessing understood 58% [50, 66] of simulated people. Asking when unsure understood 99% [95, 100] of simulated people, for 1.26 questions per person.
 - Without any questions, matching that took 4 demonstrations.
 - Asking when unsure needs fewer questions as it sees more: 1.26 per person after one demonstration, 0.46 after two, 0.13 after three. Always asking still costs 1.03 after three.
-- Asking when unsure did not understand people better than always asking: 99% [95, 100] against 100% [97, 100] after one demonstration. What it saves is questions.
+- Asking when unsure did not understand simulated people better than always asking: 99% [95, 100] against 100% [97, 100] after one demonstration. What it saves is questions.
 - Not asking has a price: our method was confident and wrong in 4 of 700 runs.
 - The arm is not the bottleneck. Given the right goal, it failed on 2 of 140 tables.
 
@@ -96,6 +96,20 @@ Every number in this section is computed from the logs in [`results/`](results/)
 `taskmaster eval report`. More tables, and every failure with
 its reason, are in [results/REPORT.md](results/REPORT.md).
 
+## Results with real people
+
+The results above are about simulated people. This section is about real ones, sitting at a
+real webcam. Before moving anything, each person writes down the goal they have in mind. The
+program does not use it to learn; it is only compared with what was learned.
+
+<!-- people:start -->
+No finished lessons with real people have been recorded yet.
+<!-- people:end -->
+
+`taskmaster watch` saves every lesson in `results/real_people/runs.jsonl`: a number instead of
+a name, the goal in mind, the goal learned, the questions asked and how the arm did. No
+pictures are saved. `taskmaster eval report` fills in this section from that log.
+
 ## Install
 
 You need Linux, Python 3.10 or newer and git. No graphics card is needed. The first
@@ -137,11 +151,15 @@ taskmaster watch
 
 1. **Put your three things on the paper**, not touching, and take your hands away. It
    remembers what each looks like and names it by its colour. You do this once.
-2. **Move one of them**, then take your hand away. The webcam stays on.
-3. It notices by itself, and the simulated arm **copies what you did**.
-4. If your move could mean several things, it asks you in the window. One key answers.
-5. **Mix them up.** The arm now does what you *meant* on the new table, as often as
+2. **Say what you have in mind**, with two or three number keys. This is only for the record
+   (see [Results with real people](#results-with-real-people)); the robot is not told.
+3. **Move one of them**, then take your hand away. The webcam stays on.
+4. It notices by itself, and the simulated arm **copies what you did**.
+5. If your move could mean several things, it asks you in the window. One key answers.
+6. **Mix them up.** The arm now does what you *meant* on the new table, as often as
    you like. Press t to teach something else, q to stop.
+
+From the second time on, it first asks in the terminal which person you are: a number, no name.
 
 **Good things to use:** 2 to 5 cm wide, each with its own colour. Bottle caps, fruit, a
 matchbox, a lip balm, a small toy. Avoid white things (they vanish on the paper), grey ones
@@ -231,12 +249,14 @@ Goals: left of, right of, behind, in front of, near, in the bowl, at a position.
 
 ## Limitations
 
-- **The people are simulated.** They answer every question truthfully, never say "I don't
-  know", and place blocks evenly at random wherever their goal allows, which is exactly
-  what the inference assumes. Real people are untidier, so expect worse results. It also
-  means "always ask" is close to perfect by design.
-- **The camera is untested in reality.** The drawings have no reflections, patterned
-  tables, hands or strong lens distortion.
+- **The people in the comparison of methods are simulated.** They answer every question
+  truthfully, never say "I don't know", and place blocks evenly at random wherever their goal
+  allows, which is exactly what the inference assumes. Real people are untidier, so expect
+  worse results. It also means "always ask" is close to perfect by design.
+- **The real camera was tried, not measured.** The owner tested `taskmaster watch` with a real
+  webcam and real hands, and reports that it worked. That is one person, and nothing
+  was logged. The camera errors in millimetres above come from drawings, which have no
+  reflections, patterned tables, hands or strong lens distortion.
 - **It copies results, not movements.** It learns where blocks end up, not how your hand
   moved. A hand held perfectly still over the table can look like a finished move.
 - **In the simulator every thing is a 4 cm cube,** painted in your thing's colour. The bowl

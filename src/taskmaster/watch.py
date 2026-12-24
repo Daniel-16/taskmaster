@@ -10,6 +10,9 @@ looking, and works out by itself when something has been done:
 3. If your move could mean several things, it asks. One key answers.
 4. You mix up the blocks. The robot now does what you MEANT on the new table.
 
+To measure how well this works with real people, you first say what you have in mind.
+That is only written down, to compare with afterwards. The robot never gets to use it.
+
 Your hand itself is not followed. While it hides a block the program waits, and only
 looks at where the blocks were before and after.
 """
@@ -17,7 +20,8 @@ looks at where the blocks were before and after.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -39,6 +43,18 @@ WOBBLE = 0.01
 MOVING_SHARE = 0.01
 #: ...by more than this much in red, green or blue (of 255).
 MOVING_CHANGE = 15
+
+#: What a person can say they have in mind, and the goal kind it stands for.
+IN_MIND = {
+    "left of": "left_of",
+    "right of": "right_of",
+    "behind": "behind",
+    "in front of": "in_front_of",
+    "close to": "near",
+    "in the bowl": "in_bowl",
+    "that exact spot": "at_position",
+    "something else": None,
+}
 
 #: How many things to get to know.
 HOW_MANY = 3
@@ -119,7 +135,9 @@ class Lesson:
     """The live session. Everything it touches is passed in, so it can be tested.
 
     ``read`` takes a picture, ``show`` displays one, ``key`` returns the key pressed
-    (255 for none), and ``perform`` makes the arm achieve a goal from a layout.
+    (255 for none), and ``perform`` makes the arm achieve a goal from a layout. If
+    ``save`` is given, the person is asked what they have in mind before each move,
+    and ``save`` gets a record of every lesson.
     """
 
     def __init__(
@@ -131,10 +149,12 @@ class Lesson:
         say: Callable[[str], None] = print,
         clock: Callable[[], float] = time.monotonic,
         things: Things | None = None,
+        save: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.read, self.show, self.key = read, show, key
         self.perform, self.say, self.clock = perform, say, clock
         self.things = things  # None = look for the red, green and blue cubes
+        self.save = save
         self.names: set[str] = set()  # what was on the table at the start
         self.news = ""  # the last thing that happened, kept on screen
 
@@ -191,15 +211,75 @@ class Lesson:
         self.names = set(start)
         self.tell("I see " + ", ".join(nice(name) for name in start) + ".")
 
+        in_mind = self.ask_what_is_in_mind(start) if self.save else None
         demo = self.watch_one_move(start)
-        self.tell(f"You moved {nice(demo.moved()[0])}. The robot is copying you.")
-        self.act(start, copy_of(demo), "copied you")
+        record: dict[str, Any] = {
+            "wanted": in_mind(demo).to_dict() if in_mind else None,
+            "learned": None,
+            "questions": 0,
+            "finished": False,  # until it has learned a goal, or given up
+            "arm_succeeded": None,  # until there was a new table to try the goal on
+            "arm": [],
+        }
+        try:
+            self.copy_and_repeat(start, demo, record)
+        finally:  # also when the person presses t or q
+            if self.save:
+                self.save(record)
 
-        decision = converse(Dialogue(infer([demo])), self.ask)
+    def ask_what_is_in_mind(self, start: Layout) -> Callable[[Demonstration], Goal] | None:
+        """Let the person write down their goal before they move anything.
+
+        This is only for the record. It returns the goal as a function of the move,
+        because "that exact spot" is not known before the thing is there. None means
+        something else: a goal this program has no words for.
+        """
+        names = [name for name in start if name != BOWL]
+        first = "For the record, the robot is not told: what will you move?"
+        subject = names[self.choose(first, [nice(name) for name in names])]
+        others = [name for name in names if name != subject]
+        kinds = {
+            text: kind
+            for text, kind in IN_MIND.items()
+            if (kind != "in_bowl" or BOWL in start)
+            and (others or kind in ("in_bowl", "at_position", None))
+        }
+        where = f"Where do you want {nice(subject)}? Left means the robot's left."
+        words = list(kinds)[self.choose(where, list(kinds))]
+        kind = kinds[words]
+        reference = None
+        if kind not in ("in_bowl", "at_position", None):
+            whose = f"{nice(subject)} {words} what?"
+            reference = others[self.choose(whose, [nice(name) for name in others])]
+        self.tell("Written down. Now show me.")
+        if kind is None:
+            return None
+        return lambda demo: Goal(
+            kind, subject, reference, demo.after[subject] if kind == "at_position" else None
+        )
+
+    def copy_and_repeat(
+        self, start: dict[str, Spot], demo: Demonstration, record: dict[str, Any]
+    ) -> None:
+        """Copy the move, learn what was meant, and do that on every new table.
+
+        What happens is written into ``record``. Nothing is ever read from it.
+        """
+        self.tell(f"You moved {nice(demo.moved()[0])}. The robot is copying you.")
+        copied = self.act(start, copy_of(demo), "copied you")
+        record["arm"].append({"job": "copy", "status": copied.status, "reason": copied.reason})
+
+        dialogue = Dialogue(infer([demo]))
+        try:
+            decision = converse(dialogue, self.ask)
+        finally:
+            record["questions"] = dialogue.questions_asked
+        record["finished"] = True
         if decision.goal is None:
             self.tell(decision.reason)
             return
         goal = decision.goal
+        record["learned"] = goal.to_dict()
         self.say(f"Learned: {goal}")
         self.news = f"I learned: {goal}."
 
@@ -211,7 +291,10 @@ class Lesson:
                 unlike=table,
             )
             self.tell(f"New table. The robot is doing: {goal}.")
-            self.act(table, goal, "did it")
+            did = self.act(table, goal, "did it")
+            record["arm"].append({"job": "goal", "status": did.status, "reason": did.reason})
+            if did.status != "already_done":  # then there was nothing for the arm to do
+                record["arm_succeeded"] = did.ok and record["arm_succeeded"] is not False
 
     def watch_one_move(self, start: dict[str, Spot]) -> Demonstration:
         """Wait for the person to move exactly one block."""
@@ -223,12 +306,13 @@ class Lesson:
             self.tell("That was not one thing, so I take this as the new start.")
             start = after
 
-    def act(self, layout: dict[str, Spot], goal: Goal, success: str) -> None:
+    def act(self, layout: dict[str, Spot], goal: Goal, success: str) -> Outcome:
         outcome = self.perform(layout, goal)
         if outcome.status == "done":
             self.tell(f"The robot {success}.")
         else:
             self.tell(f"The robot says: {outcome.status}. {outcome.reason}")
+        return outcome
 
     # --- looking ------------------------------------------------------------------- #
 
@@ -274,6 +358,17 @@ class Lesson:
             if pressed == ord("d"):
                 return "unsure"
             if ord("1") <= pressed < ord("1") + len(question.options):
+                return pressed - ord("1")
+
+    def choose(self, prompt: str, options: Sequence[str]) -> int:
+        """Show numbered options until a key picks one. Returns its place in the list."""
+        self.say(prompt)
+        choices = "   ".join(f"{n} = {option}" for n, option in enumerate(options, 1))
+        while True:
+            pressed = self.look([prompt, choices], self.see)[2]
+            if pressed == ord("t"):
+                raise NewLesson
+            if ord("1") <= pressed < ord("1") + len(options):
                 return pressed - ord("1")
 
     def see(self, image: np.ndarray) -> Observation:

@@ -9,10 +9,11 @@ that is not marked PASSED.
 | 1 Inference | PASSED |
 | 2 Asking | PASSED |
 | 3 Acting | PASSED |
-| 4 Webcam | PASSED on drawn pictures. NOT YET TESTED ON A REAL CAMERA |
+| 4 Webcam | PASSED on drawn pictures. With a real camera, see Live watching |
 | 5 Evaluation | PASSED |
 | Final check | PASSED |
-| Live watching | Works on a drawn desk. The real camera opens; NOT YET SEEN TO WORK FROM START TO FINISH |
+| Live watching | Works on a drawn desk. The owner tested it with a real webcam and real hands and reports that it works; not measured |
+| Real people | Every lesson is saved. None recorded yet |
 
 **Hardware:** Intel i7-6600U (2 cores, 4 threads), 14 GB memory, no GPU,
 Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
@@ -367,8 +368,9 @@ far markers were too small to read, so the picture is now enlarged before search
 Also, markers in the right order but started from the wrong corner are now refused.
 
 **Known problems.**
-- NOT YET TESTED ON A REAL CAMERA. Do WEBCAM_CHECKLIST.md. The drawings do not have
-  reflections, patterned tables, hands, or strong lens distortion.
+- The errors in millimetres were measured on drawings, which do not have reflections,
+  patterned tables, hands, or strong lens distortion. On a real camera they have not been
+  measured (step 5 of WEBCAM_CHECKLIST.md).
 - One marker taped a few centimetres off is usually not noticed.
 - From straight above, the error roughly doubles (about 3 mm in the middle case),
   because a close wide camera and a far zoomed one take the same picture.
@@ -479,7 +481,7 @@ Each cell is 140 simulated people (20 per goal type). Brackets are 95% Wilson in
 
 **Questions you should be able to answer**
 1. Why must all four methods see the same demonstrations and the same table?
-2. "Best guess" understood 58% but succeeded in 61% with one demonstration. How can it
+2. "Best guess" understood 58% of simulated people but succeeded in 61% with one demonstration. How can it
    succeed more often than it understands?
 3. What does the bracket in "58% [50, 66]" mean, and why would fewer people widen it?
 
@@ -509,8 +511,8 @@ out of 3; before it, it hung or crashed 4 times out of 4 that day.
 `blocked`, because another block is in the way on the new table. The other answers tried
 (in front of green, close to blue, left of green) end in `done`.
 
-**Not checked:** a real webcam, a printed marker sheet, Python 3.10, and the GitHub CI
-workflow, which runs only once this is pushed.
+**Not checked at that time:** a real webcam (the owner has tried it since), a printed marker
+sheet, Python 3.10, and the GitHub CI workflow, which runs only once this is pushed.
 
 ---
 
@@ -536,7 +538,7 @@ one is somewhere else, that is a finished move.
 
 **Tried with** real windows and a drawn video in place of the webcam: a drawn hand moved
 red, the arm copied it, asked "left of blue, or just close to it?", and did it on a mixed
-table (`done` both times). **NOT YET TESTED WITH A REAL WEBCAM OR A REAL HAND.**
+table (`done` both times).
 
 **Known problems.** A hand kept perfectly still for over a second can look like a finished
 move if every block is visible. It learns from one move at a time; press t to start again.
@@ -568,7 +570,6 @@ matchbox and the tomato differ by as little as 0.07, so the program refuses that
 
 **Tried with** the real program, real windows and a drawn video of a lemon, a cap and a
 matchbox: named yellow, black and red, copied, one question, repeated on a mixed table.
-**NOT YET TESTED WITH REAL THINGS OR A REAL WEBCAM.**
 
 **Known problems.** Grey things can pass for shadows. Glass and shiny things change their
 looks. A thing with very different sides may be lost if it is turned over. Things that
@@ -602,7 +603,6 @@ side must now face the camera.
 
 **Tried with** the real program, real windows and a drawn video of a lemon, a cap and a
 matchbox on paper: it copied, asked one question and repeated it on a mixed table.
-**NOT YET TESTED WITH REAL PAPER OR A REAL WEBCAM.**
 
 **Known problems.** White things vanish on the paper. A white or pale table hides the
 paper's edge. US Letter paper would give wrong distances. If the paper shifts you must start
@@ -616,8 +616,7 @@ again. A mirrored webcam picture would swap left and right without a warning.
 **First try with a real webcam (2026-12-24).** The webcam opened and sent pictures, then the
 paper search crashed ("Singular matrix"): something in the room had two neighbouring edges in
 one line, and the program tried to compute where they cross. It now rejects such shapes.
-Drawn rooms had been too tidy to show this, so the tests now include messy ones. Finding real
-paper has still not been seen to work.
+Drawn rooms had been too tidy to show this, so the tests now include messy ones.
 
 ---
 
@@ -687,9 +686,61 @@ stood 5 cm from blue.) 156 drawn desks with the laptop as close as the owner's: 
 in 155, position error typically 5 mm, 95% under 18 mm, 25 mm at most, in arm-scale metres.
 Not logged in results/, as it is not an experiment.
 
-**NOT YET SEEN TO WORK WITH REAL HANDS FROM START TO FINISH.**
+**With real hands.** The owner then tested the program with a real webcam and real hands, and
+reported on 2026-12-24 that it all worked. It was one person, and nothing was logged, so there
+are no numbers from it.
 
 **Questions to be able to answer**
 1. Why can three sides of a sheet show where the camera is, but not its zoom?
 2. Why does the program no longer need a picture of the empty paper?
 3. Why must an edge of the paper have paper on its inner side?
+
+---
+
+## Results with real people (asked for by the owner)
+
+**Why.** All success rates so far are about simulated people, who always know what they want
+and answer truthfully. Whether it understands real people has to be counted, not remembered.
+
+**What was built.** `taskmaster watch` saves every lesson in `results/real_people/runs.jsonl`:
+the person's number, the goal in mind, the goal learned, the questions asked and how the arm
+did. The README has a section for it, outside the markers of the simulated results.
+
+**Decisions.**
+- The person writes down their goal BEFORE moving. Asked afterwards, they might just agree
+  with whatever the robot said. The learning code never sees it; a test checks that a
+  different goal in mind changes nothing about what is learned.
+- "Something else" can be chosen, and then counts as not understood.
+- No names and no pictures are saved. The same person must type the same number again,
+  otherwise the number of people would be too high.
+- The goal is right if it means the same thing ("blue right of red" is "red left of blue").
+- The arm succeeded if it did the LEARNED goal on every mixed table where there was
+  something to do. Without such a table it neither succeeded nor failed.
+- Lessons stopped before a goal was settled are saved, left out of the averages, and
+  mentioned in the README.
+- The README numbers are filled in by `taskmaster eval report`, between their own markers, so
+  nobody has to type a result. "58%" and "99%" now say "of simulated people".
+
+**Command:** `taskmaster watch`, and afterwards `taskmaster eval report`.
+
+**Tried with** the real program and the real simulated arm, but a drawn video, scripted keys
+and no windows, in a scratch folder. Its last lines:
+
+```
+Did you want red left of blue, or just close to it?
+Learned: red left of blue
+New table. The robot is doing: red left of blue.
+The robot did it.
+Stopped.
+Saved 1 lesson(s) of person 2 to results/real_people/runs.jsonl.
+```
+
+**Known problems.**
+- No real lesson has been recorded yet. The new keys have not been used by a person.
+- A wrong key in the menu gives a wrong record. Press t before moving anything to start again.
+- Saying the goal first may make people place things more carefully than they would otherwise.
+
+**Questions you should be able to answer**
+1. Why must the goal be written down before the move, and not after the robot has guessed?
+2. Why is one person doing 20 lessons weaker evidence than 20 people doing one each?
+3. Why are stopped lessons mentioned instead of silently left out?

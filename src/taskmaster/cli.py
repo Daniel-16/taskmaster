@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -156,14 +157,36 @@ def cmd_run(args: argparse.Namespace) -> int:
     return status
 
 
+def ask_who(known: int) -> int:
+    """The person's number in the log of real lessons. No names are asked or saved."""
+    new = known + 1
+    if known == 0:
+        print("Lessons are saved without names. You are person 1.")
+        return new
+    prompt = f"Which person are you? {new} if you are new, or your old number (1 to {known}): "
+    while True:
+        reply = input(prompt).strip()
+        if reply.isdecimal() and 1 <= int(reply) <= new:
+            return int(reply)
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
-    """Watch the person live, and let the arm copy what they do."""
+    """Watch the person live, let the arm copy what they do, and save every lesson."""
+    from . import evaluate
     from .arm_window import ArmWindow
     from .observe import open_webcam, show_window, wait_for_key
     from .things import Things
     from .watch import Lesson
 
     read = open_webcam(args.camera)
+    person = ask_who(evaluate.people_so_far())
+    saved = 0
+
+    def save(lesson: dict[str, Any]) -> None:
+        nonlocal saved
+        evaluate.save_lesson({"person": person, **lesson})
+        saved += 1
+
     things = None if args.cubes else Things(paper=not args.markers)
     colours = things.colours if things else dict
     arm = ArmWindow(read, show_window, wait_for_key, colours)
@@ -174,6 +197,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         wait_for_key,
         arm.perform,
         things=things,
+        save=save,
     )
     already_running = set(threading.enumerate())
     try:
@@ -183,6 +207,10 @@ def cmd_watch(args: argparse.Namespace) -> int:
     finally:
         arm.close()
         cv2.destroyAllWindows()
+        if saved:
+            log = evaluate.RESULTS / evaluate.REAL_PEOPLE / "runs.jsonl"
+            print(f"Saved {saved} lesson(s) of person {person} to {log}.")
+            print("To put them in the README: taskmaster eval report")
     wait_for_window(set(threading.enumerate()) - already_running, 0)
     return 0
 

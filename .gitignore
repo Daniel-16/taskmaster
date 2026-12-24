@@ -6,3 +6,5 @@ __pycache__/
 # Scratch output from trying the commands by hand. Logged experiments live in results/.
 runs/
 markers.pdf
+# Demo videos of the product launch. They stay on this computer.
+media/
