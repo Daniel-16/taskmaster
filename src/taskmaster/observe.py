@@ -100,6 +100,8 @@ class Observation:
     markers: dict[int, np.ndarray] = field(default_factory=dict)  # corner pixels
     outlines: dict[str, np.ndarray] = field(default_factory=dict)  # blob outlines
     camera: Camera | None = None
+    #: The four known points on the table: the markers, or the corners of the paper.
+    frame: dict[int, Spot] = field(default_factory=lambda: MARKERS)
 
 
 def observe(image: np.ndarray) -> Observation:
@@ -119,7 +121,7 @@ def observe(image: np.ndarray) -> Observation:
         return seen
 
     hsv = cv2.cvtColor(correct_colours(image, seen.markers), cv2.COLOR_BGR2HSV)
-    area = _work_area_mask(seen.camera, image.shape[:2])
+    area = work_area_mask(seen.camera, image.shape[:2])
     for name in HUES:
         found = _find_blobs(hsv, area, name, seen.camera)
         if not found:
@@ -172,15 +174,23 @@ def centre_of(corners: np.ndarray) -> np.ndarray:
 
 
 def find_camera(markers: dict[int, np.ndarray], width: int, height: int) -> Camera | None:
-    """Work out the camera's position and zoom, or None if the markers are misplaced.
+    """Work out the camera's position and zoom, or None if the markers are misplaced."""
+    pixels = np.array([centre_of(markers[i]) for i in MARKERS])
+    points = np.array([[*MARKERS[i], 0.0] for i in MARKERS])
+    fit = camera_from(points, pixels, width, height)
+    return fit[1] if fit else None
+
+
+def camera_from(
+    points: np.ndarray, pixels: np.ndarray, width: int, height: int
+) -> tuple[float, Camera] | None:
+    """The camera that sees four table ``points`` at ``pixels``, and how badly it fits.
 
     A webcam does not tell us its zoom, so we try many. For each, we compute where
     the camera would have to be and check how well the markers line up.
     """
-    pixels = np.array([centre_of(markers[i]) for i in MARKERS])
     if not _in_order(pixels):
         return None
-    points = np.array([[*MARKERS[i], 0.0] for i in MARKERS])
     tries: list[tuple[float, float, Camera]] = []
     for zoom in np.arange(0.5, 2.01, 0.025):
         matrix = np.array([[zoom * width, 0, width / 2], [0, zoom * width, height / 2], [0, 0, 1]])
@@ -197,7 +207,7 @@ def find_camera(markers: dict[int, np.ndarray], width: int, height: int) -> Came
     if best > MAX_MISMATCH * width:
         return None
     good = [t for t in tries if t[0] <= best + 0.3]
-    return min(good, key=lambda t: abs(t[1] - TYPICAL_ZOOM))[2]
+    return best, min(good, key=lambda t: abs(t[1] - TYPICAL_ZOOM))[2]
 
 
 def _in_order(pixels: np.ndarray) -> bool:
@@ -225,13 +235,23 @@ def correct_colours(image: np.ndarray, markers: dict[int, np.ndarray]) -> np.nda
             bright = grey[mask > 0] >= np.percentile(grey[mask > 0], 90)
             whites.append(np.median(inside[bright], axis=0))
     white = np.maximum(np.mean(whites, axis=0), 1.0)
-    return np.clip(image * (220.0 / white), 0, 255).astype(np.uint8)
+    # A lookup table gives every pixel the same answer as multiplying, but much faster.
+    table = np.clip(np.arange(256)[:, None] * (220.0 / white), 0, 255).astype(np.uint8)
+    return cv2.LUT(image, table[:, None, :])
 
 
-def _work_area_mask(camera: Camera, shape: tuple[int, int]) -> np.ndarray:
-    """Ignore anything off the table area, such as a red jumper."""
+def work_area_mask(
+    camera: Camera, shape: tuple[int, int], frame: dict[int, Spot] | None = None
+) -> np.ndarray:
+    """Ignore anything off the table area, such as a red jumper.
+
+    The area is the arm's work area, or the inside of ``frame`` if that is given.
+    """
     pad = BLOCK_SIZE
     xs, ys = (WORK_X[0] - pad, WORK_X[1] + pad), (WORK_Y[0] - pad, WORK_Y[1] + pad)
+    if frame is not None:
+        corners = np.array(list(frame.values()))
+        xs, ys = np.array([corners.min(axis=0), corners.max(axis=0)]).T
     box = [(x, y, z) for x in xs for y in ys for z in (0.0, BLOCK_SIZE)]
     hull = cv2.convexHull(camera.to_pixels(box).round().astype(np.int32))
     mask = np.zeros(shape, np.uint8)
@@ -320,7 +340,7 @@ def draw_overlay(image: np.ndarray, seen: Observation) -> np.ndarray:
         write(str(number), tuple(int(v) for v in corners.mean(axis=0)), yellow)
     lines = []
     if seen.camera is not None:
-        box = [(x, y, 0.0) for x, y in MARKERS.values()]
+        box = [(x, y, 0.0) for x, y in seen.frame.values()]
         cv2.polylines(out, [seen.camera.to_pixels(box).round().astype(np.int32)], True, yellow, 1)
         lines.append(side_note(seen.camera))
     for name, outline in seen.outlines.items():
@@ -329,8 +349,11 @@ def draw_overlay(image: np.ndarray, seen: Observation) -> np.ndarray:
         corner = outline.reshape(-1, 2).min(axis=0)
         write(f"{nice(name)} {x:.2f}, {y:+.2f}", (int(corner[0]), int(corner[1]) - 6))
     if seen.camera is not None:  # last, so that no label covers it
-        edge = MARKERS[0][0]  # the edge the robot stands at
-        start, end = seen.camera.to_pixels([(edge, -0.08, 0.0), (edge, 0.08, 0.0)])
+        edge = seen.frame[0][0]  # the edge the robot stands at
+        for x in np.arange(edge, edge + 0.2, 0.01):  # further away if that is out of view
+            start, end = seen.camera.to_pixels([(x, -0.08, 0.0), (x, 0.08, 0.0)])
+            if max(start[1], end[1]) < out.shape[0] - 80:
+                break
         tip = tuple(int(v) for v in end)
         cv2.arrowedLine(out, tuple(int(v) for v in start), tip, yellow, 3, tipLength=0.2)
         write("robot's left", tip, yellow)
@@ -354,6 +377,10 @@ def open_webcam(index: int) -> Callable[[], np.ndarray]:
             f"No webcam at number {index}. Is it plugged in, or in use by another "
             "program? If you have several, try --camera 1."
         )
+    # Many webcams send small pictures unless asked, and then far markers are unreadable.
+    webcam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*"MJPG"))
+    webcam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+    webcam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
 
     def read() -> np.ndarray:
         ok, frame = webcam.read()

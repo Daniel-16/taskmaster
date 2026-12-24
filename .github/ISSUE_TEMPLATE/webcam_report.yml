@@ -1,0 +1,29 @@
+name: I tried it with my webcam
+description: Tell us how it went, also if it simply worked
+body:
+  - type: dropdown
+    id: reached
+    attributes:
+      label: How far did you get?
+      options:
+        - It did not find the paper
+        - It found the paper, but not all three things
+        - It named the things, but did not notice my move
+        - The arm copied me, but it learned the wrong goal
+        - Everything worked, also after mixing the things up
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: Which three things, colour of the table, light, and which webcam
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What went wrong or surprised you?
+      description: >-
+        A screenshot of the camera window helps. Issues are public, so first check it for
+        faces, papers, names and other open windows.

@@ -12,6 +12,7 @@ that is not marked PASSED.
 | 4 Webcam | PASSED on drawn pictures. NOT YET TESTED ON A REAL CAMERA |
 | 5 Evaluation | PASSED |
 | Final check | PASSED |
+| Live watching | Works on a drawn desk. The real camera opens; NOT YET SEEN TO WORK FROM START TO FINISH |
 
 **Hardware:** Intel i7-6600U (2 cores, 4 threads), 14 GB memory, no GPU,
 Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
@@ -510,3 +511,185 @@ out of 3; before it, it hung or crashed 4 times out of 4 that day.
 
 **Not checked:** a real webcam, a printed marker sheet, Python 3.10, and the GitHub CI
 workflow, which runs only once this is pushed.
+
+---
+
+## Live watching (asked for by the owner after Phase 5)
+
+**Why.** The owner pointed out that the project's main use must be a person in front of a
+webcam, not a simulated person and typed commands. The simulated person stays, but only
+for tests and the experiment.
+
+**What was built.** `taskmaster watch`: the webcam stays on, notices when a block was moved
+and the hand is gone, the arm copies the move, and then repeats what was meant each time
+the blocks are mixed up. The only keys are answers to its questions, t and q.
+
+**How it knows you are done.** Pictures are compared one after another. When nothing on the
+table has changed for 1.2 seconds (2.5 while mixing), all blocks are visible and at least
+one is somewhere else, that is a finished move.
+
+**What went wrong on the way.**
+- Comparing brightness missed a moving hand, as skin and wood are equally bright. It
+  now compares colours.
+- Two windows slowed the arm from 15 to 44 seconds. It now skips drawings when late: 16 s.
+- Webcams were never asked for a large picture. They now are (1280 x 720).
+
+**Tried with** real windows and a drawn video in place of the webcam: a drawn hand moved
+red, the arm copied it, asked "left of blue, or just close to it?", and did it on a mixed
+table (`done` both times). **NOT YET TESTED WITH A REAL WEBCAM OR A REAL HAND.**
+
+**Known problems.** A hand kept perfectly still for over a second can look like a finished
+move if every block is visible. It learns from one move at a time; press t to start again.
+
+**Questions you should be able to answer**
+1. Why does the program wait for the table to be still instead of looking at every picture?
+2. Why does the arm first copy the exact spot, and only later do what you meant?
+3. What happens if you move two blocks at once, and why?
+
+---
+
+## Any three everyday things (asked for by the owner)
+
+**Why.** Nobody has red, green and blue 4 cm cubes lying around.
+
+**What was built.** `taskmaster watch` first photographs the empty table, then asks for three
+things, one at a time. Whatever differs from the empty table is the new thing. It
+remembers the thing's colours and their proportions, works out its size, and names it by
+its colour. The simulated cubes are painted to match. `--cubes` keeps the old way.
+
+This is not model training. It is "spot the difference" plus comparing colour charts.
+
+**Measured on drawings** (lemon, cap, striped matchbox, eraser, mug, tomato; two camera
+angles; brightness from 0.7 to 1.2; not logged in results/, as it is not an experiment):
+the same thing elsewhere on the table differed by at most 0.09 from how it was
+remembered. Position error: about 2 mm in the middle, 3 mm at worst. The red-topped
+matchbox and the tomato differ by as little as 0.07, so the program refuses that pair
+(limit 0.25) and asks for something else.
+
+**Tried with** the real program, real windows and a drawn video of a lemon, a cap and a
+matchbox: named yellow, black and red, copied, one question, repeated on a mixed table.
+**NOT YET TESTED WITH REAL THINGS OR A REAL WEBCAM.**
+
+**Known problems.** Grey things can pass for shadows. Glass and shiny things change their
+looks. A thing with very different sides may be lost if it is turned over. Things that
+touch, or hide each other, are seen as one. The bowl goal needs `--cubes`.
+
+**Questions you should be able to answer**
+1. Why does it need a photograph of the empty table?
+2. How can it tell a shadow from a dark object?
+3. Why refuse two similar things instead of guessing?
+
+---
+
+## Paper instead of printed markers (the owner has no printer)
+
+**Replaced the same day:** it now uses ONE sheet, see the next section.
+
+**What was built.** Three blank A4 sheets side by side measure 63 x 29.7 cm, almost exactly
+the arm's work area. `taskmaster watch` finds that white rectangle once, while it is
+empty, and uses its four corners as it used the markers. `--markers` keeps the old way.
+
+**Decision.** Blank paper looks the same turned half round, so the robot stands on the
+camera's side by agreement. Its left is then the left of the picture.
+
+**Measured on drawings** (60 random camera positions 25 to 88 degrees up, dark to pale
+tables, light from 0.6 to 1.1; not logged in results/, as it is not an experiment): paper
+found 60 of 60 times. Position error 3.0 mm in the middle, 95% within 7.1 mm, worst
+12.0 mm. The printed markers are a little more exact.
+
+**What went wrong on the way.** One sheet could pass for three seen from the side. The long
+side must now face the camera.
+
+**Tried with** the real program, real windows and a drawn video of a lemon, a cap and a
+matchbox on paper: it copied, asked one question and repeated it on a mixed table.
+**NOT YET TESTED WITH REAL PAPER OR A REAL WEBCAM.**
+
+**Known problems.** White things vanish on the paper. A white or pale table hides the
+paper's edge. US Letter paper would give wrong distances. If the paper shifts you must start
+again. A mirrored webcam picture would swap left and right without a warning.
+
+**Questions you should be able to answer**
+1. Why are four corners enough to know where the camera is?
+2. Why can the program not know by itself which side the robot is on?
+3. Why does it look for the paper only once?
+
+**First try with a real webcam (2026-12-24).** The webcam opened and sent pictures, then the
+paper search crashed ("Singular matrix"): something in the room had two neighbouring edges in
+one line, and the program tried to compute where they cross. It now rejects such shapes.
+Drawn rooms had been too tidy to show this, so the tests now include messy ones. Finding real
+paper has still not been seen to work.
+
+---
+
+## One sheet and three bottle caps (after the owner's first real photo)
+
+**What the photo showed.** The laptop camera is so close that it only sees one sheet. The
+near corners were out of view, the person's shadow covered half of the paper, and the
+table is orange. Shadow: 49 to 62% of the light left. Paper in the shade is hardly brighter
+than the lit table, but the table has little blue in it.
+
+**What was changed.**
+- One A4 sheet on its side, standing for the arm's area at 4/3 of its size. A 3 cm cap then
+  is a 4 cm cube.
+- Paper is found by its weakest colour channel instead of its brightness.
+- Shadows may be darker, may wander, and may go away. Colours are compared as if each thing
+  were well lit, judged by the paper around it.
+- Colours are named by hue: the pale blue cap was "light blue", then "grey", now "blue".
+
+**What went wrong on the way.** A shadow across the paper made its lit part look like a
+smaller sheet, with positions 10 cm off. Taking the largest sheet instead was up to 2 cm off.
+  Now each side is pulled onto the exact edge, and the outline with the sharpest edges wins, as
+  shadows end softly and paper does not.
+
+**Measured.** On the real photo: no shaded paper mistaken for a thing, red and green named
+correctly (blue was being held). On 258 drawn desks with random laptop positions and
+shadows: paper always found (258 of 258), worst corner error typically 1.1 mm, 2.4 mm at most. Not
+logged in results/, as it is not an experiment.
+
+
+**Known problems.** White and grey things do not work. A pale grey table looks like paper
+in the shade.
+
+---
+
+## Three sides of the paper, and no more SPACE (after the owner's second real run)
+
+**What happened.** The program sat at "Hold on, I am looking at the empty table" for ever.
+The near corners of the paper were out of view, and the paper could not go further back as
+it already reached the end of the table. And SPACE was accepted before the paper was found.
+
+**What was changed.**
+- The far, left and right side of the paper are enough. The two sides are parallel, but
+  meet in the picture like rails; that point gives the camera's direction. The zoom cannot
+  be measured this way: we assume a typical laptop's, lowered until the near edge falls out
+  of view, as it does in the real picture.
+- No photo of the empty table: on white paper, what is not white or shaded is a thing. All
+  three are met at once. (With `--markers` a table can have any colour, so that way stays.)
+- Shadows may have more tint (0.44 instead of 0.30). Second real photo: shadow up to 0.37,
+  least colourful cap 0.53. The first photo alone had suggested 0.14.
+
+**What went wrong on the way.**
+- The end of the table, against dark clothes, is a clearer edge than paper on table, and was
+  taken for the edge of the paper. Now paper must be on the inner side.
+- Orange table just outside the paper counted as "not white". Now only the paper is searched,
+  and a thing whose top sticks out over the far edge is placed by the part we can see.
+- Two caps equally far away swapped their temporary numbers, which looked like movement.
+- A strip of table at the bottom of the picture was a fourth "thing". Things cut off by the
+  border of the picture are now ignored.
+
+**A test that was replaced, not weakened.** "A sheet partly out of view is refused" was right
+for the old way. It now says: refused if a side is hidden, found if only the near edge is.
+
+**Measured.** Owner's real picture: paper found, caps named blue, red and green. The whole
+program with real windows, fed with that picture and its caps cut out and moved: learned
+"red left of blue" and did it on a mixed table. (Its first copy was `blocked`, rightly: red
+stood 5 cm from blue.) 156 drawn desks with the laptop as close as the owner's: paper found
+in 155, position error typically 5 mm, 95% under 18 mm, 25 mm at most, in arm-scale metres.
+Not logged in results/, as it is not an experiment.
+
+**NOT YET SEEN TO WORK WITH REAL HANDS FROM START TO FINISH.**
+
+**Questions to be able to answer**
+1. Why can three sides of a sheet show where the camera is, but not its zoom?
+2. Why does the program no longer need a picture of the empty paper?
+3. Why must an edge of the paper have paper on its inner side?

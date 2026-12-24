@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "A robot that learns what you want by watching you, and asks when it is not sure."
 readme = "README.md"
 requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
 authors = [{ name = "Daniel Oloruntoba" }]
 # lang2act is also required, but it is a git submodule that must be installed in
 # editable mode first: pip install -e third_party/lang2act

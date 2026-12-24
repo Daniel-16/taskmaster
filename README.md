@@ -2,10 +2,10 @@
 
 A robot that learns what you want by watching you, and asks when it is not sure.
 
-You rearrange coloured blocks. Taskmaster compares the table before and after, works
-out what you were trying to do ("red is left of blue"), asks you a question if several
-goals fit, and then a simulated Franka arm does the same thing from a different starting
-layout.
+You move small everyday objects with your hands while a webcam watches. A simulated Franka arm
+copies you. Taskmaster also works out what you were trying to do ("red is left of blue"),
+asks you a question if several goals fit, and then does it again after you have mixed
+them up.
 
 **The question behind it:** how few demonstrations and questions does a machine need to
 understand what a person wants?
@@ -121,27 +121,54 @@ downloads only that model, not the very large collection it belongs to.
 Tested on Ubuntu 26.04 with Python 3.14. On 3.12 only the inference and question tests and
 one arm run were tried. Python 3.10 is set up in the CI file but has not been run yet.
 
-## Try it
+## Use it: let it watch you
 
-**1. Teach it something.** A pretend person acts out a goal and answers the questions:
+You need a webcam and things you have at home:
+
+- **one blank A4 sheet**, lying on its side (long edge towards the camera) on a table that is
+  coloured or darker than the paper, with no other paper touching it
+- **any three small things**, such as three bottle caps of different colours
+
+A laptop's own camera will do: tilt the screen until it sees the paper's far edge and its left
+and right side, with some table next to them. The near edge may be out of view. The edges tell
+the program where things are. [WEBCAM_CHECKLIST.md](WEBCAM_CHECKLIST.md) goes through the
+setup step by step. Then:
+
+```bash
+taskmaster watch
+```
+
+1. **Put your three things on the paper**, not touching, and take your hands away. It
+   remembers what each looks like and names it by its colour. You do this once.
+2. **Move one of them**, then take your hand away. The webcam stays on.
+3. It notices by itself, and the simulated arm **copies what you did**.
+4. If your move could mean several things, it asks you in the window. One key answers.
+5. **Mix them up.** The arm now does what you *meant* on the new table, as often as
+   you like. Press t to teach something else, q to stop.
+
+**Good things to use:** 2 to 5 cm wide, each with its own colour. Bottle caps, fruit, a
+matchbox, a lip balm, a small toy. Avoid white things (they vanish on the paper), grey ones
+(they look like shadows), glass and shiny metal. If two things look too much
+alike, it says so and asks for another.
+
+It does not follow your fingers. While your hand hides something it waits, and compares the
+table before and after. Add `--camera 1` if you have more than one webcam. If you
+have a printer, `taskmaster markers` makes markers to use instead of the paper
+(`taskmaster watch --markers`), and `--cubes` is for red, green and blue 4 cm cubes.
+
+## Try it without a webcam
+
+These are for testing the parts, and for the experiments below. A pretend person acts out a
+goal and answers the questions; the arm then does it on a table it has not seen:
 
 ```bash
 taskmaster teach --simulate behind --demos 1 --seed 5
-```
-
-Add `--interactive` to answer the questions yourself. More `--demos` means fewer
-questions.
-
-**2. Let the arm do it** on a table it has not seen:
-
-```bash
 taskmaster run
 ```
 
-Add `--viewer` to watch the arm in a window, or `--seed 3` for another table.
+Add `--interactive` to answer the questions yourself, and `--viewer` to watch the arm.
 
-**3. Teach it from pictures.** These two example pictures are drawings; several goals fit
-them, so it will ask you:
+Two example pictures (drawings) work too. Several goals fit them, so it will ask you:
 
 ```bash
 taskmaster teach --images examples/before.jpg examples/after.jpg
@@ -151,20 +178,12 @@ taskmaster run --images examples/table.jpg
 If you answer "that exact spot", the arm reports `blocked`: on the new table another block
 is in the way there. That is the intended behaviour.
 
-**4. Use a webcam** (not yet tested on a real one, see
-[the checklist](WEBCAM_CHECKLIST.md)):
+`taskmaster teach --camera 0 --demos 2` learns from several demonstrations, taking each
+picture when you press SPACE. It needs the printed markers and coloured cubes.
 
-```bash
-taskmaster markers
-taskmaster teach --camera 0 --demos 2
-taskmaster run --camera 0
-```
-
-`markers` writes a PDF to print, with instructions on it. In the window, SPACE takes a
-picture and q quits.
-
-**Whose left?** Always the **robot's** left. It stands at the edge between markers 0 and
-1. If you sit opposite it, its left is your right. The window shows an arrow.
+**Whose left?** Always the **robot's** left. On paper it stands on the camera's side, so its
+left is the left of the picture. With printed markers it stands between markers 0 and 1. The
+window shows an arrow.
 
 ## Reproduce the results
 
@@ -198,6 +217,10 @@ taskmaster eval all
 | [goals.py](src/taskmaster/goals.py) | what each goal means, and whether a layout satisfies it |
 | [infer.py](src/taskmaster/infer.py) | demonstrations to a ranked list of goals that fit |
 | [ask.py](src/taskmaster/ask.py) | whether to ask, and which question teaches the most |
+| [watch.py](src/taskmaster/watch.py) | watches live, and notices when you have moved something |
+| [paper.py](src/taskmaster/paper.py) | finds the sheet of paper, and from it the camera |
+| [things.py](src/taskmaster/things.py) | learns what your three things look like, and tells them apart |
+| [arm_window.py](src/taskmaster/arm_window.py) | shows the arm next to the live camera picture |
 | [act.py](src/taskmaster/act.py) | goal to a free, reachable spot, to a checked plan, to the arm |
 | [evaluate.py](src/taskmaster/evaluate.py) | the simulated person, the experiments, the tables |
 | [synthetic.py](src/taskmaster/synthetic.py) | draws the pretend pictures used for testing |
@@ -217,13 +240,17 @@ Goals: left of, right of, behind, in front of, near, in the bowl, at a position.
   means "always ask" is close to perfect by design.
 - **The camera is untested in reality.** The drawings have no reflections, patterned
   tables, hands or strong lens distortion.
+- **It copies results, not movements.** It learns where blocks end up, not how your hand
+  moved. A hand held perfectly still over the table can look like a finished move.
+- **In the simulator every thing is a 4 cm cube,** painted in your thing's colour. The bowl
+  goal is only available with `--cubes`.
 - **The arm is simulated.** Nothing here has moved a real robot.
 - **One goal at a time**, from a list of seven kinds, about one block. "Red left of blue
   AND green in the bowl" cannot be learned.
 - **It can be confident and wrong.** If one goal fits a demonstration far better than the
   rest, it does not ask, even when the person meant something else.
-- **Small world:** three 4 cm blocks, one of each colour, on a 28 x 64 cm area. How a block
-  is turned is not detected from pictures.
+- **Small world:** three things that look different, on a 28 x 64 cm area. Which way a thing
+  is turned is not detected.
 - The arm does not move other blocks out of the way. It reports `blocked` instead.
 
 ## Development
@@ -235,3 +262,15 @@ ruff check . && ruff format --check .
 
 [PROGRESS.md](PROGRESS.md) is the diary: what each phase built, its real output, decisions
 and known problems. [CLAUDE.md](CLAUDE.md) holds the working rules.
+
+## Contributing
+
+Reports from real webcams are especially welcome, also when it simply worked. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[Apache License 2.0](LICENSE). lang2act has the same license. The model of the Franka Panda
+arm is not part of this repository: `fetch_panda.sh` downloads it from
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), and it carries its
+own license.

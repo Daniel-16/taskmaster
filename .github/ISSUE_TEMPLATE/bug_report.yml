@@ -1,0 +1,37 @@
+name: Something does not work
+description: An error, a wrong result, or a step that gets stuck
+labels: [bug]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      description: The exact command, and what you did after it.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What the terminal printed
+      render: text
+  - type: textarea
+    id: picture
+    attributes:
+      label: Screenshot of the camera window
+      description: >-
+        Very helpful for webcam problems. Issues are public, so first check the picture for
+        faces, papers, names and other open windows.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Operating system, Python version, and which webcam if it is about the camera
+      placeholder: Ubuntu 24.04, Python 3.12, built-in laptop webcam
+    validations:
+      required: true

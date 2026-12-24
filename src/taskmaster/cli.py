@@ -156,6 +156,37 @@ def cmd_run(args: argparse.Namespace) -> int:
     return status
 
 
+def cmd_watch(args: argparse.Namespace) -> int:
+    """Watch the person live, and let the arm copy what they do."""
+    from .arm_window import ArmWindow
+    from .observe import open_webcam, show_window, wait_for_key
+    from .things import Things
+    from .watch import Lesson
+
+    read = open_webcam(args.camera)
+    things = None if args.cubes else Things(paper=not args.markers)
+    colours = things.colours if things else dict
+    arm = ArmWindow(read, show_window, wait_for_key, colours)
+    print("Watching. Press q in the camera window to stop.")
+    lesson = Lesson(
+        read,
+        show_window,
+        wait_for_key,
+        arm.perform,
+        things=things,
+    )
+    already_running = set(threading.enumerate())
+    try:
+        lesson.run()
+    except KeyboardInterrupt:
+        print("Stopped.")
+    finally:
+        arm.close()
+        cv2.destroyAllWindows()
+    wait_for_window(set(threading.enumerate()) - already_running, 0)
+    return 0
+
+
 def wait_for_window(threads: set[threading.Thread], status: int) -> None:
     """Let MuJoCo's window finish drawing before Python shuts down.
 
@@ -231,6 +262,21 @@ def cmd_eval(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="taskmaster", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    watch = commands.add_parser("watch", help="the webcam watches you and the robot copies you")
+    watch.add_argument("--camera", type=int, default=0, metavar="N", help="webcam number")
+    kind = watch.add_mutually_exclusive_group()
+    kind.add_argument(
+        "--markers",
+        action="store_true",
+        help="use the four printed markers instead of one blank sheet of A4 paper",
+    )
+    kind.add_argument(
+        "--cubes",
+        action="store_true",
+        help="use the markers, and red, green and blue 4 cm cubes instead of your own things",
+    )
+    watch.set_defaults(run=cmd_watch)
 
     teach = commands.add_parser("teach", help="learn a goal from demonstrations")
     source = teach.add_mutually_exclusive_group(required=True)

@@ -1,66 +1,80 @@
 # Webcam checklist
 
-**Status: NOT YET TESTED ON A REAL CAMERA.** Everything about the camera has only
-been tested on drawn pictures. This list is how you find out whether it works for real.
-Allow about 30 minutes.
+**Status: PARTLY TRIED.** The owner's laptop camera opens and sends pictures. In a real
+picture from it, the program found the paper and all three bottle caps, and named them
+correctly. A whole lesson was only played with that one picture, by cutting out the caps
+and moving them. It has not been done with real hands yet. Allow about 15 minutes.
 
 ## You need
-- A webcam and a table at least 90 x 55 cm. Plain grey or white is best. If the table
-  is strongly coloured, cover it with white paper.
-- A red, a green and a blue cube, **4 cm wide**. Another size shifts the results, because
-  the software assumes 4 cm when it corrects for height.
-- A colour printer, scissors, tape, a ruler or tape measure.
+- **One blank sheet of A4 paper**, and some tape. (Not US Letter: the sizes differ.)
+- A table that is coloured, or darker than the paper. Put other paper away.
+- **Three small things**, 2 to 5 cm wide, each with its own colour. Bottle caps are ideal.
+  Nothing white (it vanishes on the paper), grey (looks like a shadow), glass or shiny metal.
+- A webcam (a laptop's own will do) and a ruler.
 
-## 1. Print
-- [ ] `taskmaster markers` writes `markers.pdf` (2 pages). Print at **100%**, not "fit to
-      page". The line on page 1 must measure 10 cm.
-- [ ] Cut out the four markers along the dashed lines, **keeping the white border**, and
-      the magenta disc. The disc is the "bowl".
+## 1. Lay the paper
+- [ ] Lay the sheet **on its side**: a long edge towards the laptop. Tape it down.
+- [ ] Tilt the screen until the camera sees the paper's **far edge, and its left and right
+      side, with some table next to them**. The edge nearest the laptop may be out of view.
+      Do not move the laptop afterwards.
+- [ ] The imaginary robot stands where the laptop is, so its left is the left of the picture.
+      **If you sit opposite the laptop, that is your right.**
 
-## 2. Set up the table
-- [ ] Decide where the imaginary robot stands: in the middle of one long side.
-- [ ] Tape the markers down in a rectangle, measuring between marker **centres**:
-      0 to 1 = 80 cm (the robot's side), 1 to 2 = 44 cm, 2 to 3 = 80 cm, 3 to 0 = 44 cm.
-      Standing where the robot stands: 0 near left, 1 near right, 2 far right, 3 far left.
-- [ ] Measure both diagonals. They must match (91.3 cm). **The software does not notice
-      one marker being a few centimetres off**, so this step matters.
-- [ ] Put the camera so it sees all four markers, looking down at 45 degrees or more.
-      It must not move afterwards.
+## 2. Check what it sees
+- [ ] `taskmaster watch` opens a window. A thin yellow line follows the edge of the paper, and
+      the yellow arrow "robot's left" points left.
+- [ ] If it says it cannot find the paper: are the far edge, the left and the right side in
+      view? Is other paper touching it? Is a hand or sleeve over an edge?
+- [ ] If the yellow line goes round something else, or only part of the paper, do not go on:
+      change the light or move the paper first.
+- [ ] Hold up some writing. If it is mirrored in the window, turn off mirroring in your
+      webcam's settings, or left and right will be swapped.
 
-## 3. Check what it sees
-- [ ] `taskmaster teach --camera 0 --demos 1` opens a window with live detections.
-- [ ] All four markers have yellow outlines, and every block a white one.
-- [ ] The yellow arrow says "robot's left". **If you sit opposite the robot, it points to
-      your right.** That is correct. If it points the wrong way for where you decided the
-      robot stands, the markers are half a turn round.
-- [ ] Lights on and off, curtains open and closed: are the blocks still found?
-- [ ] Cover a marker with your hand: a red message should name it.
+## 3. Show it your things
+- [ ] Put all three on the paper, not touching, and take your hands away. A white line should
+      go round each. After about a second each gets a colour name. Are the names sensible?
+- [ ] If it says it sees more or fewer than three, look at the white lines: is something else
+      on the paper, or is one too pale or too close to the bottom of the picture?
+- [ ] Keep them at least 7 cm apart, middle to middle. The arm needs room for its fingers and
+      says `blocked` otherwise.
+- [ ] Lean over so that your shadow falls on them. Are they still found, with the same names?
 
-## 4. Measure the error with a ruler
-Positions on screen are in metres. x is the distance from the robot's edge plus 0.26 (so
-the line between the centres of markers 0 and 1 is x = 0.26). y is the distance from the
-middle line, positive towards the robot's left.
+## 4. Let it watch you
+- [ ] Move one thing and take your hand away. Does it notice within about two seconds, and
+      name the right one? It should do nothing while your hand is still there.
+- [ ] A second window opens and the arm copies you, starting from your old table.
+- [ ] Answer its question, if it has one, with a key in the camera window.
+- [ ] Mix them up. The arm should do what you meant on the new table. Does every label stay
+      with the right thing?
+- [ ] If it never notices: is something flickering or moving on the paper? If it notices
+      too early: move without pausing for more than a second.
 
-Put one block's **centre** at each point, using the ruler, and write down what the
-overlay says. Error in mm = 1000 x sqrt((x_seen - x)^2 + (y_seen - y)^2).
+## 5. Measure the error with a ruler
+The window shows each thing's position in the ARM'S metres, which are 4/3 of yours. Put the
+**middle** of one thing at each point below and write down what the window says.
+Error in mm = 1000 x sqrt((x_seen - x)^2 + (y_seen - y)^2).
 
-| Place it at (x, y) | From the 0-1 line | From the middle line | Seen x | Seen y | Error (mm) |
+If the near edge of the paper is out of view, the program must guess your camera's zoom, so
+x can be 1 to 2 cm off. Left and right (y) are hardly affected.
+
+| Window should say (x, y) | From the paper's edge near the laptop | From its left or right edge | Seen x | Seen y | Error (mm) |
 | --- | --- | --- | --- | --- | --- |
-| 0.36, +0.25 | 10 cm | 25 cm, robot's left | | | |
-| 0.36, -0.25 | 10 cm | 25 cm, robot's right | | | |
-| 0.48, 0.00 | 22 cm | 0 cm | | | |
-| 0.60, +0.25 | 34 cm | 25 cm, robot's left | | | |
-| 0.60, -0.25 | 34 cm | 25 cm, robot's right | | | |
+| 0.40, +0.12 | 4.5 cm | 5.9 cm from the left | | | |
+| 0.40, -0.12 | 4.5 cm | 5.9 cm from the right | | | |
+| 0.48, 0.00 | 10.5 cm | 14.9 cm (the middle) | | | |
+| 0.56, +0.12 | 16.5 cm | 5.9 cm from the left | | | |
+| 0.56, -0.12 | 16.5 cm | 5.9 cm from the right | | | |
 
-- [ ] **Under 10 mm everywhere:** as good as the drawn pictures. 
+- [ ] **Under 10 mm everywhere:** as good as the drawn pictures.
 - [ ] **10 to 20 mm:** usable, but near the limit; the goal inference allows about 20 mm.
-      Look down more steeply and re-measure the markers.
-- [ ] **Over 20 mm:** do not trust the results. Usual causes: a marker in the wrong place,
-      blocks that are not 4 cm, or a wide-angle lens that bends straight lines.
+      Look down more steeply.
+- [ ] **Over 20 mm:** do not trust the results. Usual causes: a yellow line that does not
+      follow the paper, paper that is not A4, or a wide-angle lens that bends straight lines.
 
-## 5. Teach it something
-- [ ] `taskmaster teach --camera 0 --demos 2`. Press SPACE for BEFORE, move ONE block, take
-      your hand away, press SPACE for AFTER. Shuffle the blocks between demonstrations.
-- [ ] Answer its question, if it has one. Did it learn what you meant?
-- [ ] Shuffle again, then `taskmaster run --camera 0 --viewer`: the simulated arm copies
-      your table and does the task.
+## If you have a printer
+`taskmaster markers` makes a PDF with four markers and a "bowl" disc, to print at 100%. Tape
+the markers down 80 x 44 cm apart, as the PDF says; both diagonals must be 91.3 cm. Then use
+`taskmaster watch --markers`. With red, green and blue 4 cm cubes, `taskmaster watch --cubes`
+needs no showing and adds the goal "in the bowl". The other camera commands
+(`teach --camera`, `run --camera`) also need the markers and cubes. With markers the robot
+stands at the edge between markers 0 and 1, wherever the camera is.
