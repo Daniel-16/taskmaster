@@ -40,8 +40,8 @@ the ruler table in step 5 has not been filled in. Lessons are saved from now on.
 - [ ] Lean over so that your shadow falls on them. Are they still found, with the same names?
 
 ## 4. Let it watch you
-- [ ] Before you move anything, say with the number keys what you have in mind. It is only saved
-      to compare with later; the robot is not told.
+- [ ] Optional: before you move anything, say with the number keys what you have in mind. It is
+      only saved to compare with later. If you skip it, everything else works the same.
 - [ ] Move one thing and take your hand away. Does it notice within about two seconds, and
       name the right one? It should do nothing while your hand is still there.
 - [ ] A second window opens and the arm copies you, starting from your old table.

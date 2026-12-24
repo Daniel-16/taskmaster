@@ -94,10 +94,6 @@ def real_lessons(out: Path = RESULTS) -> list[Record]:
     return read_log(REAL_PEOPLE, out) if (out / REAL_PEOPLE / "runs.jsonl").exists() else []
 
 
-def people_so_far(out: Path = RESULTS) -> int:
-    return max((r["person"] for r in real_lessons(out)), default=0)
-
-
 def markdown_table(header: list[str], rows: list[list[str]]) -> str:
     lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
     return "\n".join(lines + ["| " + " | ".join(row) + " |" for row in rows])
@@ -769,23 +765,36 @@ def people_report(out: Path = RESULTS) -> str:
             wanted and learned and same_goal(Goal.from_dict(wanted), Goal.from_dict(learned))
         )
 
-    correct = wilson(sum(map(right, done)), len(done))
+    # A lesson can only be judged if the person wrote down their goal before moving.
+    judged = [r for r in done if r["wanted_given"]]
+    correct = wilson(sum(map(right, judged)), len(judged)) if judged else None
     parts = [
         markdown_table(
             ["with real people", "result"],
             [
                 ["people", str(len({r["person"] for r in done}))],
                 ["lessons", str(len(done))],
-                ["goal was right", f"{correct.k}/{correct.n} = {correct.pct()}"],
+                [
+                    "goal was right",
+                    f"{correct.k}/{correct.n} = {correct.pct()}" if correct else "not known",
+                ],
                 [
                     "questions per lesson, on average",
                     f"{sum(r['questions'] for r in done) / len(done):.2f}",
                 ],
             ],
         ),
-        "The bracket is a 95% Wilson interval. It treats every lesson as independent, so with "
-        "several lessons by the same person the real uncertainty is larger.",
     ]
+    if correct:
+        parts.append(
+            "The bracket is a 95% Wilson interval. It treats every lesson as independent, so "
+            "with several lessons by the same person the real uncertainty is larger."
+        )
+    if len(judged) < len(done):
+        parts.append(
+            f"In {len(done) - len(judged)} of the {len(done)} lessons the person did not write "
+            "down their goal first, so nobody can say whether it was right."
+        )
     if stopped:
         parts.append(
             f"{stopped} more lesson{'s were' if stopped > 1 else ' was'} stopped by the person "

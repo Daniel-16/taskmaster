@@ -157,17 +157,10 @@ def cmd_run(args: argparse.Namespace) -> int:
     return status
 
 
-def ask_who(known: int) -> int:
-    """The person's number in the log of real lessons. No names are asked or saved."""
-    new = known + 1
-    if known == 0:
-        print("Lessons are saved without names. You are person 1.")
-        return new
-    prompt = f"Which person are you? {new} if you are new, or your old number (1 to {known}): "
-    while True:
-        reply = input(prompt).strip()
-        if reply.isdecimal() and 1 <= int(reply) <= new:
-            return int(reply)
+def person_number(text: str) -> int:
+    if not text.isdecimal() or int(text) < 1:
+        raise argparse.ArgumentTypeError("use a number from 1, never a name")
+    return int(text)
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
@@ -179,17 +172,17 @@ def cmd_watch(args: argparse.Namespace) -> int:
     from .watch import Lesson
 
     read = open_webcam(args.camera)
-    person = ask_who(evaluate.people_so_far())
     saved = 0
 
     def save(lesson: dict[str, Any]) -> None:
         nonlocal saved
-        evaluate.save_lesson({"person": person, **lesson})
+        evaluate.save_lesson({"person": args.person, **lesson})
         saved += 1
 
     things = None if args.cubes else Things(paper=not args.markers)
     colours = things.colours if things else dict
     arm = ArmWindow(read, show_window, wait_for_key, colours)
+    print(f"Lessons are saved as person {args.person}. Somebody else? Add --person 2, 3, ...")
     print("Watching. Press q in the camera window to stop.")
     lesson = Lesson(
         read,
@@ -209,7 +202,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         cv2.destroyAllWindows()
         if saved:
             log = evaluate.RESULTS / evaluate.REAL_PEOPLE / "runs.jsonl"
-            print(f"Saved {saved} lesson(s) of person {person} to {log}.")
+            print(f"Saved {saved} lesson(s) of person {args.person} to {log}.")
             print("To put them in the README: taskmaster eval report")
     wait_for_window(set(threading.enumerate()) - already_running, 0)
     return 0
@@ -293,6 +286,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     watch = commands.add_parser("watch", help="the webcam watches you and the robot copies you")
     watch.add_argument("--camera", type=int, default=0, metavar="N", help="webcam number")
+    watch.add_argument(
+        "--person",
+        type=person_number,
+        default=1,
+        metavar="N",
+        help="who is teaching, as a number for the log (default 1)",
+    )
     kind = watch.add_mutually_exclusive_group()
     kind.add_argument(
         "--markers",

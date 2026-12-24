@@ -13,7 +13,7 @@ that is not marked PASSED.
 | 5 Evaluation | PASSED |
 | Final check | PASSED |
 | Live watching | Works on a drawn desk. The owner tested it with a real webcam and real hands and reports that it works; not measured |
-| Real people | Every lesson is saved. None recorded yet |
+| Real people | Every lesson is saved. No finished ones yet, see the end |
 
 **Hardware:** Intel i7-6600U (2 cores, 4 threads), 14 GB memory, no GPU,
 Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
@@ -711,8 +711,9 @@ did. The README has a section for it, outside the markers of the simulated resul
   with whatever the robot said. The learning code never sees it; a test checks that a
   different goal in mind changes nothing about what is learned.
 - "Something else" can be chosen, and then counts as not understood.
-- No names and no pictures are saved. The same person must type the same number again,
-  otherwise the number of people would be too high.
+- Writing down the goal is optional and never holds anything up. Lessons without it are
+  counted, but nobody can say whether the goal was right, and the README says so.
+- No names and no pictures are saved. Lessons belong to person 1 unless `--person N` is given.
 - The goal is right if it means the same thing ("blue right of red" is "red left of blue").
 - The arm succeeded if it did the LEARNED goal on every mixed table where there was
   something to do. Without such a table it neither succeeded nor failed.
@@ -723,20 +724,34 @@ did. The README has a section for it, outside the markers of the simulated resul
 
 **Command:** `taskmaster watch`, and afterwards `taskmaster eval report`.
 
-**Tried with** the real program and the real simulated arm, but a drawn video, scripted keys
-and no windows, in a scratch folder. Its last lines:
+**What went wrong on the way.** The first version, pushed on 2026-12-24, broke `watch`. It asked
+for the goal with keys and waited for the answer, so when the owner simply moved something,
+nothing happened and the simulator never opened. It had only been tried with keys being
+pressed, never the way it was used the day before. Now a move always counts, and a test
+plays a lesson in which no goal key, or only some, are pressed. Asking for the person's number
+in the terminal would have held up the second session, so that became `--person`.
+
+**Tried with** the real program, real windows and the real simulator window, with a drawn
+webcam picture, in a scratch folder, WITHOUT pressing any goal key:
 
 ```
+[  4.2s] I see blue, green, red.
+[  8.8s] You moved red. The robot is copying you.
+[ 12.1s] SIMULATOR WINDOW OPENED
+[ 30.9s] The robot copied you.
 Did you want red left of blue, or just close to it?
 Learned: red left of blue
-New table. The robot is doing: red left of blue.
-The robot did it.
-Stopped.
-Saved 1 lesson(s) of person 2 to results/real_people/runs.jsonl.
+[ 37.7s] New table. The robot is doing: red left of blue.
+[ 53.0s] The robot did it.
 ```
 
+(The times and the line about the window were added by the script that ran it.)
+
 **Known problems.**
-- No real lesson has been recorded yet. The new keys have not been used by a person.
+- The owner tried the repaired version with a real webcam on 2026-12-24 and reports that it
+  works. The log has three lessons from it: the arm copied the move each time (`done`), and each
+  was stopped before a question was answered. So learning a goal from a real person, and
+  repeating it on a mixed table, is not in the log yet.
 - A wrong key in the menu gives a wrong record. Press t before moving anything to start again.
 - Saying the goal first may make people place things more carefully than they would otherwise.
 

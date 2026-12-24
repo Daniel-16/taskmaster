@@ -4,6 +4,7 @@ The people in these tests are drawn or made up, so nothing here is written to re
 """
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from test_watch import MIXED, RED_LEFT, START, PretendWebcam, hand_over, says, s
 from taskmaster import cli, evaluate
 from taskmaster.act import Outcome
 from taskmaster.goals import Goal, distance
-from taskmaster.watch import Lesson
+from taskmaster.watch import InMind, Lesson
 
 ROOT = Path(__file__).parent.parent
 LEFT = Goal("left_of", "red_cube", "blue_cube")
@@ -37,25 +38,65 @@ MIX = (hand_over(MIXED, MIXED["blue_cube"]), still(MIXED, 4.0))
 
 
 def recorded(cam, choices, reply, outcomes=("done", "done")):
-    """Play a video to a lesson and return what it saved."""
+    """Play a video to a lesson and return what it saved.
+
+    ``choices`` are picked with the number keys, as soon as the window offers them.
+    """
     saved, todo, picks = [], list(outcomes), list(choices)
 
     def perform(layout, goal):
         return Outcome(todo.pop(0))
 
-    def choose(prompt, options):
-        if not picks:
-            raise KeyboardInterrupt  # one lesson is enough, they press q
-        return options.index(picks.pop(0))
-
     made = Lesson(cam.read, cam.show, cam.key, perform, lambda _: None, cam.clock)
-    made.save, made.choose, made.ask = saved.append, choose, reply
+    real_look, on_screen = made.look, []
+
+    def look(lines, see):
+        on_screen[:] = lines
+        return real_look(lines, see)
+
+    def key():
+        offered = dict(re.findall(r"(\d) = (.+?)(?=   |$)", "   ".join(on_screen)))
+        for number, option in offered.items():
+            if picks and option == picks[0]:
+                picks.pop(0)
+                return ord(number)
+        return 255
+
+    made.save, made.look, made.key, made.ask = saved.append, look, key, reply
     with pytest.raises(KeyboardInterrupt):
         made.run()
     return saved
 
 
 WANTS_LEFT = ("red", "left of", "blue")
+
+# --- the keys never hold anything up --------------------------------------------------- #
+
+
+@pytest.mark.parametrize("pressed", [(), ("red",), ("red", "left of")])
+def test_a_move_counts_even_if_the_goal_was_not_or_only_half_written_down(pressed):
+    """This once broke the program: it waited for the keys and ignored every move."""
+    (lesson,) = recorded(one_move(*MIX), pressed, says(LEFT))
+    assert [(a["job"], a["status"]) for a in lesson["arm"]] == [("copy", "done"), ("goal", "done")]
+    assert lesson["learned"] == LEFT.to_dict()
+    assert lesson["wanted"] is None and lesson["wanted_given"] is False
+
+
+def test_watch_starts_without_asking_anything_in_the_terminal(monkeypatch, tmp_path):
+    from taskmaster import observe, watch
+
+    def no_questions(prompt=""):
+        raise AssertionError("it asked something in the terminal")
+
+    monkeypatch.chdir(tmp_path)
+    evaluate.save_lesson(fake(1, LEFT, LEFT, 1))  # a second session, so somebody is known
+    monkeypatch.setattr("builtins.input", no_questions)
+    monkeypatch.setattr(observe, "open_webcam", lambda number: None)
+    monkeypatch.setattr(watch.Lesson, "run", lambda self: self.save({"questions": 0}))
+    assert cli.main(["watch"]) == 0
+    assert cli.main(["watch", "--person", "2"]) == 0
+    assert [r["person"] for r in evaluate.real_lessons()] == [1, 1, 2]
+
 
 # --- what a lesson saves ------------------------------------------------------------- #
 
@@ -78,7 +119,7 @@ def test_the_robot_never_uses_the_goal_the_person_wrote_down():
     assert honest["learned"] == other["learned"] == unknown["learned"] == LEFT.to_dict()
     assert honest["questions"] == other["questions"] == unknown["questions"]
     assert other["wanted"] == Goal("behind", "red_cube", "green_cube").to_dict()
-    assert unknown["wanted"] is None
+    assert unknown["wanted"] is None and unknown["wanted_given"] is True
 
 
 def test_that_exact_spot_means_where_the_person_put_it():
@@ -119,21 +160,23 @@ def test_looking_without_moving_anything_saves_nothing():
     assert recorded(PretendWebcam([still(START, 6.0)]), WANTS_LEFT, says(LEFT)) == []
 
 
-def test_choosing_takes_one_key_and_ignores_the_others():
-    cam = PretendWebcam([still(START)])
-    made = Lesson(cam.read, cam.show, cam.key, None, lambda _: None, cam.clock)
-    presses = [255, ord("x"), ord("0"), ord("4"), ord("2")]
-    made.key = lambda: presses.pop(0)
-    assert made.choose("Which?", ["a", "b", "c"]) == 1
+def test_keys_that_are_not_offered_are_ignored():
+    note = InMind(("red_cube", "blue_cube"))
+    for key in (255, ord("x"), ord("0"), ord("3")):
+        note.press(key)
+    assert note.lines() == InMind(("red_cube", "blue_cube")).lines()
+    note.press(ord("2"))
+    assert "blue" in note.lines()[0]
 
 
 # --- the log ---------------------------------------------------------------------------- #
 
 
-def fake(person, wanted, learned, questions, finished=True):
+def fake(person, wanted, learned, questions, finished=True, given=True):
     return {
         "person": person,
         "wanted": wanted and wanted.to_dict(),
+        "wanted_given": given,
         "learned": learned and learned.to_dict(),
         "questions": questions,
         "finished": finished,
@@ -143,20 +186,17 @@ def fake(person, wanted, learned, questions, finished=True):
 
 
 def test_lessons_are_added_and_never_replaced(tmp_path):
-    assert evaluate.people_so_far(tmp_path) == 0
+    assert evaluate.real_lessons(tmp_path) == []
     evaluate.save_lesson(fake(1, LEFT, LEFT, 1), tmp_path)
     evaluate.save_lesson(fake(2, LEFT, NEAR, 0), tmp_path)
-    log = evaluate.read_log("real_people", tmp_path)
-    assert [r["person"] for r in log] == [1, 2]
-    assert evaluate.people_so_far(tmp_path) == 2
+    assert [r["person"] for r in evaluate.real_lessons(tmp_path)] == [1, 2]
 
 
-def test_people_are_numbers_and_only_the_next_new_one_is_accepted(monkeypatch, capsys):
-    assert cli.ask_who(0) == 1
-    replies = ["Ada", "0", "9", "", "3"]
-    monkeypatch.setattr("builtins.input", lambda prompt="": replies.pop(0))
-    assert cli.ask_who(2) == 3
-    assert replies == []
+@pytest.mark.parametrize("name", ["Ada", "0", "-1"])
+def test_people_are_numbers_and_never_names(name, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["watch", "--person", name])
+    assert "a number from 1" in capsys.readouterr().err
 
 
 # --- what the README says ----------------------------------------------------------------- #
@@ -178,6 +218,22 @@ def test_the_report_counts_the_log(tmp_path):
     assert "| goal was right | 2/5 = 40.0%" in report
     assert "| questions per lesson, on average | 1.20 |" in report
     assert "1 more lesson was stopped" in report
+
+
+def test_a_lesson_without_a_written_goal_counts_but_is_never_judged(tmp_path):
+    evaluate.save_lesson(fake(1, LEFT, LEFT, 2), tmp_path)
+    evaluate.save_lesson(fake(1, None, LEFT, 0, given=False), tmp_path)
+    report = evaluate.people_report(tmp_path)
+    assert "| lessons | 2 |" in report
+    assert "| goal was right | 1/1 = 100.0%" in report
+    assert "| questions per lesson, on average | 1.00 |" in report
+    assert "In 1 of the 2 lessons" in report
+
+
+def test_with_no_written_goals_at_all_nothing_is_said_about_being_right(tmp_path):
+    evaluate.save_lesson(fake(1, None, LEFT, 1, given=False), tmp_path)
+    report = evaluate.people_report(tmp_path)
+    assert "| goal was right | not known |" in report and "%" not in report.split("\n\n")[0]
 
 
 @pytest.mark.parametrize("lessons", [[], [fake(1, LEFT, None, 0, finished=False)]])

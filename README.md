@@ -99,8 +99,9 @@ its reason, are in [results/REPORT.md](results/REPORT.md).
 ## Results with real people
 
 The results above are about simulated people. This section is about real ones, sitting at a
-real webcam. Before moving anything, each person writes down the goal they have in mind. The
-program does not use it to learn; it is only compared with what was learned.
+real webcam. Before moving anything, a person can write down the goal they have in mind. The
+program does not use it to learn; it is only compared with what was learned. Lessons without a
+written goal are counted, but not judged.
 
 <!-- people:start -->
 No finished lessons with real people have been recorded yet.
@@ -151,15 +152,17 @@ taskmaster watch
 
 1. **Put your three things on the paper**, not touching, and take your hands away. It
    remembers what each looks like and names it by its colour. You do this once.
-2. **Say what you have in mind**, with two or three number keys. This is only for the record
-   (see [Results with real people](#results-with-real-people)); the robot is not told.
+2. **If you like, say what you have in mind** with two or three number keys. This is only for
+   the record (see [Results with real people](#results-with-real-people)); the robot is not
+   told, and does not wait for it.
 3. **Move one of them**, then take your hand away. The webcam stays on.
 4. It notices by itself, and the simulated arm **copies what you did**.
 5. If your move could mean several things, it asks you in the window. One key answers.
 6. **Mix them up.** The arm now does what you *meant* on the new table, as often as
    you like. Press t to teach something else, q to stop.
 
-From the second time on, it first asks in the terminal which person you are: a number, no name.
+Lessons are saved as person 1. For somebody else, add `--person 2`, and so on: numbers, no
+names.
 
 **Good things to use:** 2 to 5 cm wide, each with its own colour. Bottle caps, fruit, a
 matchbox, a lip balm, a small toy. Avoid white things (they vanish on the paper), grey ones

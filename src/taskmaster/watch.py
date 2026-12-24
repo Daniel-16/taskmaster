@@ -10,8 +10,9 @@ looking, and works out by itself when something has been done:
 3. If your move could mean several things, it asks. One key answers.
 4. You mix up the blocks. The robot now does what you MEANT on the new table.
 
-To measure how well this works with real people, you first say what you have in mind.
-That is only written down, to compare with afterwards. The robot never gets to use it.
+To measure how well this works with real people, you can say what you have in mind with
+the number keys before you move. That is only written down, to compare with afterwards.
+The robot never gets to use it, and never waits for it: a move always counts.
 
 Your hand itself is not followed. While it hides a block the program waits, and only
 looks at where the blocks were before and after.
@@ -131,13 +132,81 @@ def copy_of(demo: Demonstration) -> Goal:
     return Goal("at_position", name, spot=spot)
 
 
+class InMind:
+    """The goal a person has in mind, picked with number keys while the program watches.
+
+    It only holds what was pressed so far. Nothing waits for it, so somebody who ignores
+    it, or moves something halfway through, simply has no goal written down.
+    """
+
+    def __init__(self, names: Sequence[str]) -> None:
+        self.names = [name for name in names if name != BOWL]
+        self.has_bowl = BOWL in names
+        self.picked: list[str] = []  # the thing, then where, then compared to what
+
+    @property
+    def given(self) -> bool:
+        if len(self.picked) < 2:
+            return False
+        return len(self.picked) == 3 or not self._needs_reference(self.picked[1])
+
+    @staticmethod
+    def _needs_reference(where: str) -> bool:
+        return IN_MIND[where] not in ("in_bowl", "at_position", None)
+
+    def _options(self) -> list[str]:
+        """What can be picked now."""
+        if not self.picked:
+            return self.names
+        others = [name for name in self.names if name != self.picked[0]]
+        if len(self.picked) == 2:
+            return others
+        return [
+            where
+            for where, kind in IN_MIND.items()
+            if (self.has_bowl or kind != "in_bowl") and (others or not self._needs_reference(where))
+        ]
+
+    def press(self, key: int) -> None:
+        options = [] if self.given else self._options()
+        if ord("1") <= key < ord("1") + len(options):
+            self.picked.append(options[key - ord("1")])
+
+    def lines(self) -> list[str]:
+        """What to show on the screen."""
+        so_far = " ".join(nice(word) for word in self.picked)
+        if self.given:
+            return [f"Written down, the robot is not told: {so_far}."]
+        if not self.picked:
+            question = "If you like, first say what you will do. What will you move?"
+        elif len(self.picked) == 1:
+            question = f"Where do you want {so_far}? Left means the robot's left."
+        else:
+            question = f"{so_far} what?"
+        options = enumerate(self._options(), 1)
+        return [question, "   ".join(f"{n} = {nice(option)}" for n, option in options)]
+
+    def goal(self, demo: Demonstration) -> Goal | None:
+        """The goal, once the move is made: only then is "that exact spot" known.
+
+        None if nothing was written down, or if it was "something else".
+        """
+        if not self.given or IN_MIND[self.picked[1]] is None:
+            return None
+        subject, where = self.picked[:2]
+        kind = str(IN_MIND[where])
+        reference = self.picked[2] if self._needs_reference(where) else None
+        spot = demo.after[subject] if kind == "at_position" else None
+        return Goal(kind, subject, reference, spot)
+
+
 class Lesson:
     """The live session. Everything it touches is passed in, so it can be tested.
 
     ``read`` takes a picture, ``show`` displays one, ``key`` returns the key pressed
     (255 for none), and ``perform`` makes the arm achieve a goal from a layout. If
-    ``save`` is given, the person is asked what they have in mind before each move,
-    and ``save`` gets a record of every lesson.
+    ``save`` is given, it gets a record of every lesson, and the person can write down
+    what they have in mind before each move.
     """
 
     def __init__(
@@ -211,10 +280,12 @@ class Lesson:
         self.names = set(start)
         self.tell("I see " + ", ".join(nice(name) for name in start) + ".")
 
-        in_mind = self.ask_what_is_in_mind(start) if self.save else None
-        demo = self.watch_one_move(start)
+        in_mind = InMind(list(start)) if self.save else None
+        demo = self.watch_one_move(start, in_mind)
+        wanted = in_mind.goal(demo) if in_mind else None
         record: dict[str, Any] = {
-            "wanted": in_mind(demo).to_dict() if in_mind else None,
+            "wanted": wanted.to_dict() if wanted else None,
+            "wanted_given": bool(in_mind and in_mind.given),  # None can be "something else"
             "learned": None,
             "questions": 0,
             "finished": False,  # until it has learned a goal, or given up
@@ -226,37 +297,6 @@ class Lesson:
         finally:  # also when the person presses t or q
             if self.save:
                 self.save(record)
-
-    def ask_what_is_in_mind(self, start: Layout) -> Callable[[Demonstration], Goal] | None:
-        """Let the person write down their goal before they move anything.
-
-        This is only for the record. It returns the goal as a function of the move,
-        because "that exact spot" is not known before the thing is there. None means
-        something else: a goal this program has no words for.
-        """
-        names = [name for name in start if name != BOWL]
-        first = "For the record, the robot is not told: what will you move?"
-        subject = names[self.choose(first, [nice(name) for name in names])]
-        others = [name for name in names if name != subject]
-        kinds = {
-            text: kind
-            for text, kind in IN_MIND.items()
-            if (kind != "in_bowl" or BOWL in start)
-            and (others or kind in ("in_bowl", "at_position", None))
-        }
-        where = f"Where do you want {nice(subject)}? Left means the robot's left."
-        words = list(kinds)[self.choose(where, list(kinds))]
-        kind = kinds[words]
-        reference = None
-        if kind not in ("in_bowl", "at_position", None):
-            whose = f"{nice(subject)} {words} what?"
-            reference = others[self.choose(whose, [nice(name) for name in others])]
-        self.tell("Written down. Now show me.")
-        if kind is None:
-            return None
-        return lambda demo: Goal(
-            kind, subject, reference, demo.after[subject] if kind == "at_position" else None
-        )
 
     def copy_and_repeat(
         self, start: dict[str, Spot], demo: Demonstration, record: dict[str, Any]
@@ -296,10 +336,13 @@ class Lesson:
             if did.status != "already_done":  # then there was nothing for the arm to do
                 record["arm_succeeded"] = did.ok and record["arm_succeeded"] is not False
 
-    def watch_one_move(self, start: dict[str, Spot]) -> Demonstration:
-        """Wait for the person to move exactly one block."""
+    def watch_one_move(
+        self, start: dict[str, Spot], in_mind: InMind | None = None
+    ) -> Demonstration:
+        """Wait for the person to move exactly one block. Keys go to ``in_mind``."""
+        prompt = "Now move ONE thing. I am watching."
         while True:
-            after = self.wait_until_still("Now move ONE thing. I am watching.", unlike=start)
+            after = self.wait_until_still(prompt, unlike=start, in_mind=in_mind)
             demo = Demonstration(start, after)
             if len(demo.moved()) == 1:
                 return demo
@@ -326,14 +369,21 @@ class Lesson:
                 return image
 
     def wait_until_still(
-        self, prompt: str, pause: float = PAUSE, unlike: Layout | None = None
+        self,
+        prompt: str,
+        pause: float = PAUSE,
+        unlike: Layout | None = None,
+        in_mind: InMind | None = None,
     ) -> dict[str, Spot]:
         """Keep looking until the table is still (and differs from ``unlike``)."""
         stillness = Stillness()
         while True:
-            image, seen, pressed = self.look([prompt], self.see)
+            lines = in_mind.lines() if in_mind else []
+            image, seen, pressed = self.look([*lines, prompt], self.see)
             if pressed == ord("t"):
                 raise NewLesson
+            if in_mind:
+                in_mind.press(pressed)
             layout = stillness.update(image, seen, self.clock(), pause)
             if layout is None or not set(layout) - {BOWL}:
                 continue
@@ -358,17 +408,6 @@ class Lesson:
             if pressed == ord("d"):
                 return "unsure"
             if ord("1") <= pressed < ord("1") + len(question.options):
-                return pressed - ord("1")
-
-    def choose(self, prompt: str, options: Sequence[str]) -> int:
-        """Show numbered options until a key picks one. Returns its place in the list."""
-        self.say(prompt)
-        choices = "   ".join(f"{n} = {option}" for n, option in enumerate(options, 1))
-        while True:
-            pressed = self.look([prompt, choices], self.see)[2]
-            if pressed == ord("t"):
-                raise NewLesson
-            if ord("1") <= pressed < ord("1") + len(options):
                 return pressed - ord("1")
 
     def see(self, image: np.ndarray) -> Observation:
