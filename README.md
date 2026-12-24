@@ -10,9 +10,6 @@ them up.
 **The question behind it:** how few demonstrations and questions does a machine need to
 understand what a person wants?
 
-> **The camera part is NOT YET TESTED ON A REAL CAMERA.** It has only been tested on
-> drawn pictures. [WEBCAM_CHECKLIST.md](WEBCAM_CHECKLIST.md) explains how to test it.
-
 ## Results
 
 Four ways of learning are compared, using a simulated person with a hidden goal:
