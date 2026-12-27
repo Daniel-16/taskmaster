@@ -19,7 +19,7 @@ from .infer import Demonstration, Inference, infer
 from .observe import CameraError, Observation, observe, side_note
 
 GOAL_FILE = "runs/goal.json"
-EXPERIMENTS = ("relations", "acting", "camera", "methods")
+EXPERIMENTS = ("relations", "acting", "camera", "methods", "learning", "owner")
 
 
 def show_layouts(title: str, demo: Demonstration) -> None:
@@ -167,10 +167,16 @@ def cmd_watch(args: argparse.Namespace) -> int:
     """Watch the person live, let the arm copy what they do, and save every lesson."""
     from . import evaluate
     from .arm_window import ArmWindow
+    from .arrange import load_models
     from .observe import open_webcam, show_window, wait_for_key
     from .things import Things
     from .watch import Lesson
 
+    try:
+        learned = load_models()
+    except ValueError as error:  # the file was made by an older version
+        print(error)
+        return 1
     read = open_webcam(args.camera)
     saved = 0
 
@@ -181,16 +187,20 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
     things = None if args.cubes else Things(paper=not args.markers)
     colours = things.colours if things else dict
-    arm = ArmWindow(read, show_window, wait_for_key, colours)
+    arm = ArmWindow(read, show_window, wait_for_key, colours, learned=learned)
     print(f"Lessons are saved as person {args.person}. Somebody else? Add --person 2, 3, ...")
+    if learned:
+        shapes = ", ".join(f"{name} ({model.moves} moves)" for name, model in learned.items())
+        print(f"You taught me: {shapes}. More: taskmaster show, then taskmaster learn")
     print("Watching. Press q in the camera window to stop.")
     lesson = Lesson(
         read,
         show_window,
         wait_for_key,
-        arm.perform,
+        arm,
         things=things,
         save=save,
+        learned=learned,
     )
     already_running = set(threading.enumerate())
     try:
@@ -206,6 +216,68 @@ def cmd_watch(args: argparse.Namespace) -> int:
             print("To put them in the README: taskmaster eval report")
     wait_for_window(set(threading.enumerate()) - already_running, 0)
     return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    """Record a person showing an arrangement again and again."""
+    from .observe import open_webcam, show_window, wait_for_key
+    from .show import DemoFile, Showing
+    from .things import Things
+
+    read = open_webcam(args.camera)
+    file = DemoFile()
+    use = "test" if args.test else "train"
+    if not any(r["arrangement"] == args.arrangement for r in file.earlier):
+        print(f"A new arrangement: {args.arrangement}.")
+    print("Watching. Mix, put one thing into place, and repeat. Press q in the window to stop.")
+    things = Things(paper=not args.markers)
+    showing = Showing(read, show_window, wait_for_key, args.arrangement, use, file, things)
+    try:
+        showing.run()
+    except KeyboardInterrupt:
+        print("Stopped.")
+    finally:
+        cv2.destroyAllWindows()
+        print(f"Saved {len(file.mine)} move(s) as session {file.session} in {file.path}.")
+        counts = ", ".join(f"{file.count(args.arrangement, u)} to {u}" for u in ("train", "test"))
+        print(f"{args.arrangement} now has {counts}.")
+    return 0
+
+
+def cmd_learn(args: argparse.Namespace) -> int:
+    """Train on the recorded moves, and say what was learned."""
+    from .arrange import FEATURES, MODEL_FILE, Arrangement, save_models, train
+    from .show import DEMOS, demonstrations, read_demos
+
+    records = read_demos()
+    models: dict[str, Arrangement] = {}
+    for name in dict.fromkeys(r["arrangement"] for r in records):
+        moves = demonstrations(records, name, "train")
+        if not moves:
+            print(f"{name}: only test moves so far, and those are never learned from.")
+            continue
+        models[name] = train(moves)
+        print(f"{name}: learned from {len(moves)} move(s). What matters most:")
+        weights = sorted(
+            zip(models[name].weights, FEATURES, strict=True), key=lambda pair: -abs(pair[0])
+        )
+        for weight, feature in weights[:4]:
+            print(f"  {weight:+6.2f}  {feature}")
+    if not models:
+        print(f"No moves to learn from in {DEMOS}. Record some: taskmaster show line")
+        return 1
+    save_models(models)
+    print(f"Saved all weights to {MODEL_FILE}.")
+    return 0
+
+
+def arrangement_name(text: str) -> str:
+    from .show import check_name
+
+    try:
+        return check_name(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 
 
 def wait_for_window(threads: set[threading.Thread], status: int) -> None:
@@ -305,6 +377,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="use the markers, and red, green and blue 4 cm cubes instead of your own things",
     )
     watch.set_defaults(run=cmd_watch)
+
+    show = commands.add_parser("show", help="show an arrangement to learn, move after move")
+    show.add_argument("arrangement", type=arrangement_name, help="its name: line, middle, ...")
+    show.add_argument("--test", action="store_true", help="keep these moves for testing only")
+    show.add_argument("--camera", type=int, default=0, metavar="N", help="webcam number")
+    show.add_argument("--markers", action="store_true", help="printed markers instead of paper")
+    show.set_defaults(run=cmd_show)
+
+    learn = commands.add_parser("learn", help="train the model on the moves you have shown")
+    learn.set_defaults(run=cmd_learn)
 
     teach = commands.add_parser("teach", help="learn a goal from demonstrations")
     source = teach.add_mutually_exclusive_group(required=True)

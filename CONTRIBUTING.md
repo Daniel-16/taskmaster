@@ -39,8 +39,9 @@ explains why things are the way they are.
 - **Tests are not weakened to make them pass:** no skipping, no lower thresholds, no special
   cases for the test data. If a test is wrong, explain why in the pull request.
 - **Say only what you saw work.** "Not tested on a real camera" is a good sentence.
-- **Goal inference stays plain, readable code:** no trained models, no language models, no
-  paid services. After installation everything runs offline, without a graphics card.
+- **Goal inference stays plain, readable code:** no language models, no paid services, and only
+  small trained models whose weights a person can read. After installation everything runs
+  offline, without a graphics card.
 - **Do not edit `third_party/lang2act`.** It is a separate project, pinned to one version.
   Extend it from this repository instead.
 - Python 3.10 or newer, type hints, and as few dependencies as possible.

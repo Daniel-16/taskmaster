@@ -208,6 +208,8 @@ def _say_topic(topic: tuple[str, str]) -> str:
     subject, anchor = nice(topic[0]), nice(topic[1])
     if anchor == "spot":
         return f"the exact spot {subject} is on"
+    if anchor == "others":
+        return f"the shape {subject} makes with the others"
     if anchor == "bowl":
         return f"{subject} being in the bowl"
     return f"where {subject} is compared to {anchor}"

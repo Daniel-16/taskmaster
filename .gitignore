@@ -1,10 +1,25 @@
+# Python: made again by installing or testing
 .venv/
 __pycache__/
 *.egg-info/
+build/
+dist/
 .pytest_cache/
 .ruff_cache/
+
 # Scratch output from trying the commands by hand. Logged experiments live in results/.
 runs/
 markers.pdf
-# Demo videos of the product launch. They stay on this computer.
+*.tmp
+MUJOCO_LOG.TXT
+
+# Private: these stay on this computer
+# Demo videos of the product launch
 media/
+# The owner's working plan
+PLAN.md
+# Moves that were set aside. The ones in use are in demos.jsonl, which the tests need.
+results/arrangements/demos_first_try.jsonl
+# Passwords, and settings of one person's tools
+.env
+.claude/settings.local.json

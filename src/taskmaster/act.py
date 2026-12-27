@@ -7,7 +7,7 @@ plan, and checks at the end that the table really looks the way it should.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -19,8 +19,10 @@ from lang2act.robot import Robot
 from lang2act.scene import CUBE_HALF, HOME_QPOS, ObjectInfo, SceneInfo, object_pos
 from lang2act.skills import RELATIONS, SkillResult, Skills
 
+from .arrange import Arrangement
 from .ask import Decision
 from .goals import (
+    ARRANGEMENT,
     AT_RADIUS,
     BOWL,
     BOWL_RADIUS,
@@ -44,6 +46,8 @@ ARM_CLEARANCE = 0.08
 AIM_MARGIN = 0.015
 #: How far from the reference to put a block that should be "near" it.
 NEAR_AIM = 0.10
+#: A block that was copied, or put into an arrangement, must end this close to its spot.
+COPIED = 0.02
 
 
 # --------------------------------------------------------------------------- #
@@ -203,8 +207,15 @@ class Outcome:
         return self.status in ("done", "already_done")
 
 
-def achieve(robot: Robot, decision: Decision, seen: Mapping[str, Spot] | None = None) -> Outcome:
+def achieve(
+    robot: Robot,
+    decision: Decision,
+    seen: Mapping[str, Spot] | None = None,
+    learned: Mapping[str, Arrangement] | None = None,
+) -> Outcome:
     """Make the decided goal true, or explain why not. Never raises, never guesses.
+
+    ``learned`` holds the arrangements that the person taught, by name.
 
     Statuses: done, already_done, not_clear, missing, blocked, out_of_reach,
     arm_failed. The arm only moves for "done" and "arm_failed".
@@ -214,6 +225,8 @@ def achieve(robot: Robot, decision: Decision, seen: Mapping[str, Spot] | None = 
         return Outcome("not_clear", decision.reason or "The goal is not settled yet.")
 
     layout = dict(seen) if seen is not None else read_layout(robot)
+    if goal.kind == ARRANGEMENT:
+        return _arrange(robot, goal, layout, (learned or {}).get(str(goal.shape)), seen)
     needed = [goal.subject] + ([goal.anchor] if goal.kind != "at_position" else [])
     missing = [name for name in needed if name not in layout or name not in robot.info.objects]
     if missing:
@@ -237,9 +250,124 @@ def achieve(robot: Robot, decision: Decision, seen: Mapping[str, Spot] | None = 
     return Outcome("arm_failed", reason or "every step passed but the goal is not true")
 
 
+def _arrange(
+    robot: Robot,
+    goal: Goal,
+    layout: Layout,
+    model: Arrangement | None,
+    seen: Mapping[str, Spot] | None,
+) -> Outcome:
+    """Like ``achieve``, for a goal that was learned. The model says where the block goes."""
+    if model is None:
+        return Outcome("not_clear", f"Nobody has taught me {goal.shape} yet: taskmaster learn")
+    missing = [name for name in robot.info.cubes if name not in layout]
+    if missing or goal.subject not in robot.info.cubes:
+        names = " or the ".join(nice(name) for name in missing or [goal.subject])
+        return Outcome("missing", f"I cannot see the {names}.")
+    if model.already_there(layout, goal.subject, ARM_CLEARANCE):
+        return Outcome("already_done", f"{goal} is already true, so I left it alone.")
+
+    if not can_reach(robot, layout[goal.subject]):
+        return Outcome("out_of_reach", f"I cannot reach the {nice(goal.subject)} block.")
+    spots = [
+        s
+        for s in model.right_spots(layout, goal.subject, ARM_CLEARANCE)
+        if distance(s, layout.get(BOWL, (9, 9))) > BOWL_RADIUS
+        and is_free(s, layout, goal.subject, clearance=ARM_CLEARANCE)
+    ]
+    if not spots:
+        return Outcome("blocked", f"There is no free space to put {goal}.")
+    spot = next((s for s in spots if can_reach(robot, s)), None)
+    if spot is None:
+        return Outcome("out_of_reach", f"I cannot reach anywhere that would put {goal}.")
+
+    _, reason = run_plan(robot, make_plan(goal, robot.info), TaskSkills(robot, spot, seen))
+    miss = distance(read_layout(robot)[goal.subject], spot)  # the table decides, not the arm
+    if miss <= COPIED:
+        return Outcome("done", reason)
+    return Outcome("arm_failed", reason or f"{nice(goal.subject)} ended {100 * miss:.0f} cm away")
+
+
 def make_plan(goal: Goal, info: SceneInfo) -> Plan:
     """The validated plan for a goal: into the bowl, or onto the chosen spot."""
     place_name = BOWL if goal.kind == "in_bowl" else SPOT
     spot = ObjectInfo(SPOT, "spot", "none", "world", (), AT_RADIUS, 0.0, graspable=False)
     known = replace(info, objects={**info.objects, SPOT: spot})
     return validate_plan(pick_and_place(goal.subject, target=place_name), known)
+
+
+# --------------------------------------------------------------------------- #
+# Copying a table, move after move, without starting over
+# --------------------------------------------------------------------------- #
+
+
+def put(robot: Robot, subject: str, spot: Spot) -> Outcome:
+    """Move one block to a spot, from wherever the arm and the blocks are now."""
+    now = read_layout(robot)
+    into_bowl = distance(spot, now[BOWL]) <= BOWL_RADIUS
+    goal = Goal("in_bowl", subject) if into_bowl else Goal("at_position", subject, spot=spot)
+    if not can_reach(robot, now[subject]):
+        return Outcome("out_of_reach", f"I cannot reach the {nice(subject)} block.")
+    if not into_bowl and not is_free(spot, now, subject, clearance=ARM_CLEARANCE):
+        return Outcome("blocked", f"There is no room for my fingers to put {nice(subject)} there.")
+    if not can_reach(robot, spot):
+        return Outcome("out_of_reach", f"I cannot reach the place where {nice(subject)} goes.")
+    steps_ok, reason = run_plan(robot, make_plan(goal, robot.info), TaskSkills(robot, spot))
+    robot.go_home()  # out of the way, and the same start for every move
+    after = read_layout(robot)  # the table decides, not the arm
+    miss = distance(after[subject], spot)
+    if satisfied(goal, after) if into_bowl else miss <= COPIED:
+        return Outcome("done", reason)
+    return Outcome("arm_failed", reason or f"{nice(subject)} ended {100 * miss:.0f} cm away")
+
+
+def match_table(robot: Robot, table: Layout, moved: Collection[str]) -> dict[str, Outcome]:
+    """Make the arm's table look like ``table``. Blocks that are right already stay put.
+
+    ``moved`` are the blocks that somebody just moved. Others are only touched if they are
+    not where they should be, for example because an earlier try failed.
+    """
+    if BOWL in table and distance(table[BOWL], read_layout(robot)[BOWL]) > AT_RADIUS:
+        robot.model.body(BOWL).pos[:2] = table[BOWL]  # it is part of the scene, not a block
+        mujoco.mj_forward(robot.model, robot.data)
+    now = read_layout(robot)
+    blocks = [name for name in robot.info.cubes if name in table]
+    todo = [n for n in blocks if n in moved or distance(now[n], table[n]) > AT_RADIUS]
+    outcomes: dict[str, Outcome] = {}
+    parked: set[str] = set()
+    while todo:
+        now = read_layout(robot)
+
+        def in_the_way(name: str, now: Layout = now) -> list[str]:
+            return [
+                other
+                for other in robot.info.cubes
+                if other != name and distance(now[other], table[name]) < ARM_CLEARANCE
+            ]
+
+        # First those whose place is free, or will not become free by waiting.
+        ready = [n for n in todo if not set(in_the_way(n)) & set(todo)]
+        if ready:
+            outcomes[ready[0]] = put(robot, ready[0], table[ready[0]])
+            todo.remove(ready[0])
+            continue
+        # They wait for each other, like two blocks that swap places. Put one aside.
+        waiting = in_the_way(todo[0])
+        aside = next(n for n in waiting if n in todo)
+        spot = _parking_spot(robot, aside, now, table) if aside not in parked else None
+        parked.add(aside)
+        if spot is None or not put(robot, aside, spot).ok:
+            outcomes[todo[0]] = Outcome("blocked", f"The {nice(aside)} block is in the way.")
+            todo.remove(todo[0])
+    return outcomes
+
+
+def _parking_spot(robot: Robot, name: str, now: Layout, table: Layout) -> Spot | None:
+    """A free place nearby that nothing else needs."""
+    places = [spot for other, spot in table.items() if other != BOWL]
+    for spot in sorted(grid(), key=lambda s: distance(s, now[name])):
+        clear = all(distance(spot, place) >= ARM_CLEARANCE for place in places)
+        outside = distance(spot, now[BOWL]) > BOWL_RADIUS
+        if clear and outside and is_free(spot, now, name, ARM_CLEARANCE) and can_reach(robot, spot):
+            return spot
+    return None

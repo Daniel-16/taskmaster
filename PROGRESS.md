@@ -13,7 +13,12 @@ that is not marked PASSED.
 | 5 Evaluation | PASSED |
 | Final check | PASSED |
 | Live watching | Works on a drawn desk. The owner tested it with a real webcam and real hands and reports that it works; not measured |
-| Real people | Every lesson is saved. No finished ones yet, see the end |
+| Real people | Every lesson is saved. No finished ones yet, see "Results with real people" |
+| ML1 Record moves | PASSED: the owner recorded 24 moves of a line at the webcam |
+| ML2 The model | PASSED, with a simulated teacher |
+| ML3 The owner's moves | GATE PASSED for the line. "Middle" and "corner" are not recorded yet |
+| ML4 The robot does it | Built, works on a drawn desk. GATE OPEN: 2 of the 10 tables done by the owner at the webcam, both right |
+| ML5 The comparison | Not started |
 
 **Hardware:** Intel i7-6600U (2 cores, 4 threads), 14 GB memory, no GPU,
 Ubuntu 26.04, Python 3.14.4. The disk was 98% full (9.4 GB free) at the start.
@@ -759,3 +764,267 @@ Learned: red left of blue
 1. Why must the goal be written down before the move, and not after the robot has guessed?
 2. Why is one person doing 20 lessons weaker evidence than 20 people doing one each?
 3. Why are stopped lessons mentioned instead of silently left out?
+
+---
+
+## Learning arrangements: ML1 and ML2 (asked for by the owner)
+
+**Why.** "In a line" is not one of the seven goals, and nobody should have to program every new
+arrangement. The question: how few moves does it need to learn one? The owner agreed to change
+the rule "no model training" to "only small models that train on the laptop's processor".
+
+**The phases and their gates**
+
+| Phase | Gate |
+| --- | --- |
+| ML1 record moves | 5 moves by the owner at the webcam are saved, with the right thing moved |
+| ML2 the model | simulated: 5 moves of a line give a spot within 2 cm on 90% of new tables, and training twice gives the same weights |
+| ML3 the owner's moves | 10 of the owner's moves of a line give a spot within 2 cm on 90% of their test tables |
+| ML4 the robot does it | at the webcam, the arm makes the line on 9 of 10 new tables, and `watch` still does all it did |
+| ML5 the comparison | one command rebuilds every number and chart from the logs |
+
+ML2 was built while the gate of ML1 was open, not failed: only the owner could do that part, and
+ML2 did not need it. The gate of ML1 was passed later, see ML3.
+
+### ML1: recording
+
+**What was built.** `taskmaster show line`. You mix, put one thing into place, and it saves the
+move by itself. u removes the last one. `--test` keeps moves apart for testing. `watch` now
+saves positions too, so that its lessons can be learned from later.
+
+**Decisions.**
+- No key is needed to record, after `watch` once ignored the owner because it waited for keys.
+- At least two things must move between two recorded moves. Otherwise a slow mix would be
+  saved as a move, and moves would be too much alike to teach anything.
+- Undo can only remove moves of the session that is running.
+
+**Tried with** the real command and window and a drawn webcam picture, no key pressed, in a
+scratch folder:
+
+```
+[  7.8s] Got it. I call them: blue, green, red.
+[ 12.5s] Saved move 1: you moved red.
+[ 18.3s] New table.
+[ 22.8s] Saved move 2: you moved blue.
+```
+
+(The times were added by the script that ran it.) `taskmaster learn` on these two moves:
+
+```
+line: learned from 2 move(s). What matters most:
+   +1.54  on the line, within 1 cm
+   +1.24  on the line, within 2 cm
+```
+
+### ML2: the model
+
+**What was built.** `arrange.py`. Every free spot is described by 14 numbers (features), such as
+"on the line, within 1 cm". Each gets a weight, and training finds the weights that make the
+spots the person chose more probable than all the others. The name of the method is
+maximum-entropy inverse reinforcement learning with one step, or softmax regression.
+
+**Command:** `taskmaster eval learning` (about 4 minutes). It gives 10 simulated teachers per
+shape to our model, to a small neural network, and to "copy the last position".
+
+**Output,** best spot within 2 cm, on new tables (all of it is in results/REPORT.md):
+
+| shape | learner | 1 move | 5 moves | 40 moves |
+| --- | --- | --- | --- | --- |
+| line | our model | 76% | 99% | 100% |
+| line | neural network | 20% | 30% | 72% |
+| corner | our model | 92% | 94% | 94% |
+| corner | neural network | 12% | 30% | 48% |
+| triangle (no feature) | our model | 8% | 22% | 26% |
+| triangle (no feature) | neural network | 2% | 14% | 90% |
+
+**What it means.** With few moves, good features win clearly. With 40 moves of a shape that the
+features cannot describe, the neural network wins just as clearly: it finds its own features,
+but needs far more moves.
+
+**What went wrong on the way.**
+- The best spot was right, yet the model was much too sure of itself. After 1 or 3
+  moves of a line it found unseen moves LESS probable than guessing would (x0.7 and x0.9 on
+  practice moves). The best spot alone hid this,
+  so "all spots" is now measured too.
+- The setting behind it (`CAUTION`, how strongly weights are pulled to zero) went from 0.02 to
+  0.3. It was chosen from five values on separate practice moves. The network's setting was
+  chosen the same way, from four values.
+- Camera noise sometimes made a second thing seem to move. The recorder would not save such a
+  move, so the simulated teacher shows it again.
+
+**Known problems.**
+- The teacher is simulated and chooses evenly among all right spots. Real hands have habits.
+- The features for a line, a middle and a right angle were written with those shapes in mind.
+  Learning from 5 moves works because of that. It is not proof for any shape.
+- The other two things are never told apart, so "between, but nearer to red" cannot be learned.
+- The network got only a light tuning. A bigger or better trained one may do better.
+- The robot cannot use the model yet. That is ML4.
+
+**Questions you should be able to answer**
+1. Why does one move give more than a thousand comparisons?
+2. How can a model choose the right spot and still be too sure of itself?
+3. Why does the neural network win on the triangle, but only with 40 moves?
+
+### ML3: the owner's moves
+
+**What was recorded.** 13 moves of a line to train on, and 11 to test with, in another session on
+the same day. All 24 end in a straight line, at most 1.6 cm off.
+
+**What was built.** `taskmaster eval owner`. It trains on the first 1, 2, 3, 5 and 10 training
+moves, and asks each learner for the best spot on every test table. It does the same for 10 random
+picks of the training moves, to show whether the result depends on which moves they are.
+
+**Decided before looking at any result:** the gate uses the FIRST 10 training moves, every test
+move counts, and the limits (2 cm, 90%) stay as they were. No setting was changed afterwards.
+
+**Command:** `taskmaster eval owner` (under a minute). **Output:**
+
+| learner | 1 move | 2 moves | 3 moves | 5 moves | 10 moves |
+| --- | --- | --- | --- | --- | --- |
+| our model | 9/11 | 11/11 | 11/11 | 11/11 | 11/11 |
+| neural network | 5/11 | 7/11 | 7/11 | 6/11 | 7/11 |
+| copy last position | 1/11 | 2/11 | 1/11 | 2/11 | 2/11 |
+
+Our model with 10 moves: 11/11 = 100.0% [74.1, 100.0]. The gate asked for 90%.
+
+**What it means.** Every training line ran from left to right. Four of the test lines ran from
+front to back. Our model got those right as well, because its features measure the distance to the
+line through the other two things, whatever its direction. The neural network missed all four:
+nobody had shown it that direction.
+
+**What went wrong on the way.** The first 12 moves mostly ended in corners. The owner and the
+program were out of step: the line was made while it waited for a mix, and the next move, which
+broke the line, was saved. The model then learned corners. Those moves are in
+`demos_first_try.jsonl` on the owner's computer (not in git) and are not used. The README now
+explains the order better.
+
+**Known problems.**
+- 11 tables are few: the interval goes down to 74%.
+- One person, one arrangement, one webcam, one day. The features were written with a line in mind.
+- The ruler uses the positions the camera saw, not the true ones.
+- The screen does not make it clear enough whether to mix or to show. An idea: warn if the things
+  already form the shape before the move.
+- The plan also asks for "middle" and "corner", and for a drawn curve. The gate does not need
+  them. For now the curve is a table; charts belong to ML5.
+
+**Questions you should be able to answer**
+1. Why may the model never see the test moves, not even to choose a setting?
+2. Why does the neural network fail on lines from front to back?
+3. Why is 11 out of 11 not the same as "always right"?
+
+### ML4: the robot does it
+
+**What was built.** `taskmaster watch` now knows the arrangements in `model.json` next to its seven
+goals. You put one thing in a line, mix, press g, and the arm makes a line on the new table.
+
+- **Guessing** (`infer.py`). A goal earns 1 / (share of the table it allows) for a landing. The model
+  says how many times more probable the landing is than a blind guess. That is the same number, so
+  a learned goal joins Bayes' rule and the questions without special treatment.
+- **Doing** (`act.py`). The arm takes the most probable free spot that it can reach.
+- **y and n.** They confirm or drop a goal. After g they say if the robot did what was meant, and
+  that is saved with the robot's table, so the gate can be measured and not just claimed.
+
+**Decisions.**
+- The arm only goes to spots at least 3 times more probable than a blind guess (`ENOUGH`).
+  Otherwise it says `blocked`. Of 300 random tables, the owner's model had a right best spot on 297,
+  and all 297 passed the limit. Chosen on simulated moves and the owner's TRAINING moves only.
+- "Already done" means: at least half as probable as the best spot. The limit of 3 alone would be
+  too loose for "in the middle", where 5 cm off still scores more than 3.
+- A move explains an arrangement only if it made things better than before.
+- The robot moves the same thing that you moved. With a line, any of the three would do.
+- A goal you confirmed is kept while you mix one thing at a time. Before, a later guess could replace
+  a goal that had been guessed without a question.
+- `KINDS` still has seven entries, so the experiments of phases 0 to 5 are unchanged.
+
+**Tried with** the real program, both real windows, the owner's real model, and a drawn webcam
+picture. The keys were pressed by the script, which also added the times:
+
+```
+You taught me: line (13 moves). More: taskmaster show, then taskmaster learn
+[  9.4s] You moved red. The robot is copying you.
+Did you want red close to blue, or making a line with the others?
+Learned: red making a line with the others
+[ 34.1s] You moved red and green and blue. The robot is copying you.
+[ 89.5s] The robot is doing what you meant: red making a line with the others.
+[109.5s] The robot did it. Move something, and it follows you again.
+```
+
+Red ended 0.5 mm off the line. A further check without a window (not logged in results/): the owner's
+model and the simulated arm on 60 random tables made 60 lines, at most 11.5 mm off.
+
+**Known problems.**
+- The gate is open. On 2026-12-27 the owner did it at a real webcam on 2 tables. Both became lines
+  (2.7 and 0.8 mm off, on the robot's table). The gate asks for 10. On the first of the two, only
+  the moved thing had changed place, so it was hardly a new table.
+- Mixing all three things takes the arm almost a minute to copy, and g another 20 seconds.
+- `blocked` is not reliable when there is little room. On 3 of the 300 tables the best spot left was
+  no line, and some of those pass the limit. "In the middle" is worse: when nothing fits between
+  the other two, it often settles for a spot nearby.
+- If the thing you moved cannot be used, the robot does not try to make the line with another.
+
+**Questions you should be able to answer**
+1. Why can a learned goal and a rule be compared at all?
+2. Why does the robot ask "close to blue, or a line?" although it has a model of a line?
+3. Why does the robot save its own table after g, when you already press y or n?
+
+---
+
+## The robot follows your table without starting over (asked for by the owner)
+
+**Why.** Every action used to begin by laying the robot's blocks out again. The owner wants a loop:
+move red and it moves red, then move green and it moves only green, and so on.
+
+**What was built.** The blocks are laid out once. After that the robot keeps its own table and
+only moves what you moved (`match_table` in `act.py`). Several things moved at once are copied one
+after the other. If two swap places, it puts one aside first.
+
+**What changed for you**
+
+| before | now |
+| --- | --- |
+| the arm window opened after the first move | it opens as soon as your things are known |
+| copied one move, then waited for you to mix | copies every move, for ever |
+| a question had to be answered to go on | questions can be ignored |
+| repeated the goal by itself after every mix | does it when you press g |
+
+**Decisions.**
+- g is needed because mixing now looks just like moves to copy. A goal that you confirmed by
+  answering is kept while you mix.
+- After g the robot's table differs from yours. With your next move it goes back to yours.
+- A copy counts as done within 2 cm, which is stricter than the 3 cm of the goal "at that spot".
+- Moves that were only copied are not saved as lessons. Otherwise the results with real
+  people would fill up with moves that nobody said anything about.
+- The tests that described "copy once, then wait for a mix" were replaced, as the owner asked
+  for other behaviour. The new ones also check that untouched blocks stay within 2 mm.
+
+**Stress test** (not logged in results/, as it is not an experiment): 94 moves in a row on random
+tables, by three arms, with single moves, swaps, and all three at once. All 94 were done,
+at most 5.4 mm off.
+
+**Tried with** the real program, both real windows and a drawn webcam picture, no key pressed:
+
+```
+[  5.0s] BLOCKS LAID OUT
+[ 11.2s] You moved red. The robot is copying you.
+[ 29.1s] The robot copied you.
+[ 35.1s] You moved green. The robot is copying you.
+[ 53.8s] The robot copied you.
+[ 59.2s] You moved blue. The robot is copying you.
+[ 82.2s] The robot copied you.
+```
+
+(The times and the first line were added by the script that ran it.)
+
+**Known problems.**
+- The owner tried it at a real webcam on 2026-12-27 and reports that the robot copied every move
+  correctly. That was not measured: moves that are only copied are not saved.
+- A copy takes about 20 seconds. Moves you make meanwhile are copied afterwards.
+- Things closer together than 6 cm on your paper (8 cm for the arm) are `blocked`: its fingers
+  need room. It tries again when something else has moved.
+- With `--cubes`, the fingers can hit the rim when a block goes right next to the bowl. The
+  robot then says that it failed.
+
+**Questions you should be able to answer**
+1. Why must the robot remember its own table instead of laying it out again?
+2. Why does swapping two blocks take three moves?
+3. Why is g needed now, when it was not before?

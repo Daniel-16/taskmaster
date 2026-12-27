@@ -3,9 +3,9 @@
 A robot that learns what you want by watching you, and asks when it is not sure.
 
 You move small everyday objects with your hands while a webcam watches. A simulated Franka arm
-copies you. Taskmaster also works out what you were trying to do ("red is left of blue"),
-asks you a question if several goals fit, and then does it again after you have mixed
-them up.
+copies you, move after move. Taskmaster also works out what you were trying to do ("red is
+left of blue"), asks you a question if several goals fit, and can then do that again after you
+have mixed them up.
 
 **The question behind it:** how few demonstrations and questions does a machine need to
 understand what a person wants?
@@ -104,12 +104,29 @@ program does not use it to learn; it is only compared with what was learned. Les
 written goal are counted, but not judged.
 
 <!-- people:start -->
-No finished lessons with real people have been recorded yet.
+| with real people | result |
+| --- | --- |
+| people | 1 |
+| lessons | 1 |
+| goal was right | not known |
+| questions per lesson, on average | 0.00 |
+
+In 1 of the 1 lessons the person did not write down their goal first, so nobody can say whether it was right.
+
+3 more lessons were stopped by the person before the program had settled on a goal, and cannot be judged.
+
+Arrangements that a person had taught, made by the simulated arm:
+
+| arrangement | right, within 2 cm | the person said yes |
+| --- | --- | --- |
+| line | 2/2 = 100.0% [34.2, 100.0] | never asked or not answered |
 <!-- people:end -->
 
-`taskmaster watch` saves every lesson in `results/real_people/runs.jsonl`: a number instead of
-a name, the goal in mind, the goal learned, the questions asked and how the arm did. No
-pictures are saved. `taskmaster eval report` fills in this section from that log.
+`taskmaster watch` saves lessons in `results/real_people/runs.jsonl`: a number instead of
+a name, the goal in mind, the goal learned, the questions asked, how the arm did, and where the
+things were. No pictures are saved. A lesson is a move that the person said something about: they
+wrote down their goal, answered a question, or pressed g, y or n. Moves that were only copied are
+not saved. `taskmaster eval report` fills in this section from that log.
 
 ## Install
 
@@ -151,18 +168,27 @@ taskmaster watch
 ```
 
 1. **Put your three things on the paper**, not touching, and take your hands away. It
-   remembers what each looks like and names it by its colour. You do this once.
-2. **If you like, say what you have in mind** with two or three number keys. This is only for
-   the record (see [Results with real people](#results-with-real-people)); the robot is not
-   told, and does not wait for it.
-3. **Move one of them**, then take your hand away. The webcam stays on.
-4. It notices by itself, and the simulated arm **copies what you did**.
-5. If your move could mean several things, it asks you in the window. One key answers.
-6. **Mix them up.** The arm now does what you *meant* on the new table, as often as
-   you like. Press t to teach something else, q to stop.
+   remembers what each looks like and names it by its colour. The robot's window opens, with
+   its blocks laid out like your things. You do this once.
+2. **Move one of them**, then take your hand away. The robot notices by itself, and **moves the
+   same block to the same place**. The others stay where they are.
+3. **Move another one**, and it follows again, for as long as you like. It never starts over.
+   If you move several at once, it copies them one after the other.
 
-Lessons are saved as person 1. For somebody else, add `--person 2`, and so on: numbers, no
-names.
+That is all you need. No key has to be pressed. If you want it to learn what you *mean*:
+
+- After a move that could mean several things, it shows a question. Answer with one key, or
+  ignore it and go on moving things.
+- Once it knows what you meant, **mix the things up and press g**. The robot does it on its
+  table as it is then. As soon as you move something again, it goes back to copying your table
+  exactly.
+- If it guessed right without asking, press y before you mix. Then later moves cannot replace the
+  goal. n makes it forget a wrong one. After g, y and n say whether the robot did what you meant.
+- Before a move you can write down what you have in mind with the number keys. This is only for
+  the record (see [Results with real people](#results-with-real-people)); the robot is not told.
+
+In the window, t starts again and q stops. Lessons are saved as person 1. For somebody else,
+add `--person 2`, and so on: numbers, no names.
 
 **Good things to use:** 2 to 5 cm wide, each with its own colour. Bottle caps, fruit, a
 matchbox, a lip balm, a small toy. Avoid white things (they vanish on the paper), grey ones
@@ -173,6 +199,85 @@ It does not follow your fingers. While your hand hides something it waits, and c
 table before and after. Add `--camera 1` if you have more than one webcam. If you
 have a printer, `taskmaster markers` makes markers to use instead of the paper
 (`taskmaster watch --markers`), and `--cubes` is for red, green and blue 4 cm cubes.
+
+## Teach it a new arrangement
+
+The seven goals that `watch` knows are written in code. This part **learns** new ones, such as
+"in a line", from moves you show it. The robot can then make them on tables it has never seen.
+
+**1. Show it.**
+
+```bash
+taskmaster show line
+```
+
+uses the same setup as `watch`, but only records. Start with the three things NOT in a line.
+
+1. Put **one** of them in a line with the other two, and take your hand away. Wait for "Saved
+   move".
+2. Mix them up, so that they are not in a line any more. Wait for "New table". Back to 1.
+
+It learns from the one move after the mix, so do not make the line while mixing. Vary the
+direction, the distances, and whether the thing goes between the others or at the end. In the
+window, u removes the last move and q stops. Any name works: `line`, `middle`, `corner`, or your
+own.
+
+**2. Train.**
+
+```bash
+taskmaster learn
+```
+
+trains on those moves within seconds, and shows which features matter most. Moves recorded with
+`taskmaster show line --test` are kept apart, to test with later. Record them in another
+session, best on another day. The moves and the learned weights are in `results/arrangements/`.
+
+**3. Let the robot do it.** Start `taskmaster watch`. It says which arrangements it knows.
+
+1. Put one thing in a line with the others. The robot copies you. If it asks, answer "making a
+   line with the others". If it guessed that by itself, press y.
+2. Mix the things up, and wait until the robot has copied that.
+3. Press g. The robot moves the same thing as you did, and makes the line on this new table.
+4. Press y or n: was that what you meant? Then mix again and press g again, as often as you like.
+
+If there is no room for the arrangement, it says `blocked` and leaves everything where it is.
+
+**How it learns.** Every free spot on the table is described by a few numbers, such as its
+distance from the line through the other two things. Training finds the weights that make the
+spots you chose more probable than all the spots you did not choose. This is maximum-entropy
+inverse reinforcement learning with one step, also called softmax regression. With a simulated
+teacher it is compared with a small neural network in
+[results/REPORT.md](results/REPORT.md), including a shape it cannot learn well.
+
+### Results with real moves
+
+<!-- owner:start -->
+One real person, one webcam. The test moves were recorded in a separate session and never used for training. **Best spot** is within 2 cm of the shape, measured with the positions the camera saw.
+
+#### line: 13 moves to train on, 11 to test
+
+Trained on the first moves, in the order they were recorded:
+
+| learner | 1 move | 2 moves | 3 moves | 5 moves | 10 moves |
+| --- | --- | --- | --- | --- | --- |
+| our model | 9/11 | 11/11 | 11/11 | 11/11 | 11/11 |
+| neural network | 5/11 | 7/11 | 7/11 | 6/11 | 7/11 |
+| copy last position | 1/11 | 2/11 | 1/11 | 2/11 | 2/11 |
+
+Our model with 10 moves: 11/11 = 100.0% [74.1, 100.0].
+
+Trained on 10 random picks of the moves instead (average, and in brackets the worst and the best pick):
+
+| learner | 1 move | 2 moves | 3 moves | 5 moves | 10 moves |
+| --- | --- | --- | --- | --- | --- |
+| our model | 95% (82 to 100) | 100% (100 to 100) | 100% (100 to 100) | 100% (100 to 100) | 100% (100 to 100) |
+| neural network | 48% (27 to 64) | 46% (36 to 64) | 55% (18 to 64) | 64% (64 to 64) | 64% (64 to 64) |
+| copy last position | 13% (0 to 27) | 14% (0 to 18) | 15% (0 to 27) | 13% (0 to 27) | 17% (9 to 27) |
+<!-- owner:end -->
+
+The bracket after the percentage is a 95% Wilson interval. This is one person showing one
+arrangement on one day, and the features were written with a line in mind. It is a good sign,
+not proof for every person or shape.
 
 ## Try it without a webcam
 
@@ -210,14 +315,15 @@ taskmaster eval report
 ```
 
 rebuilds every table and chart, and the results section above, from the logs. To run
-the experiments again as well (about 9 minutes on a 2-core laptop; the same seeds give the
-same runs):
+the experiments again as well (about 14 minutes on a 2-core laptop, 4 of them for `learning`;
+the same seeds give the same runs):
 
 ```bash
 taskmaster eval all
 ```
 
-`taskmaster eval relations`, `acting`, `camera` or `methods` runs just one. Add
+`taskmaster eval relations`, `acting`, `camera`, `methods`, `learning` or `owner` runs just one
+(`owner` uses the real moves in `results/arrangements/`). Add
 `--seeds 2 --out runs` for a quick try that leaves the real logs alone.
 
 ## How it works
@@ -240,12 +346,17 @@ taskmaster eval all
 | [things.py](src/taskmaster/things.py) | learns what your three things look like, and tells them apart |
 | [arm_window.py](src/taskmaster/arm_window.py) | shows the arm next to the live camera picture |
 | [act.py](src/taskmaster/act.py) | goal to a free, reachable spot, to a checked plan, to the arm |
+| [show.py](src/taskmaster/show.py) | records your moves of a new arrangement |
+| [arrange.py](src/taskmaster/arrange.py) | the learned model: features, training, scores |
+| [shapes.py](src/taskmaster/shapes.py) | the simulated teacher and the learners it is compared with |
 | [evaluate.py](src/taskmaster/evaluate.py) | the simulated person, the experiments, the tables |
 | [synthetic.py](src/taskmaster/synthetic.py) | draws the pretend pictures used for testing |
 
-There is no machine learning and no language model. The central idea of `infer.py`: the
+The seven goals below use no machine learning, and nothing here uses a language model. Only new
+arrangements are learned, by `arrange.py`. The central idea of `infer.py`: the
 fewer places a goal would have allowed, the more convincing it is that the block landed
-in one of them. The central idea of `ask.py`: the best question is the one whose answer
+in one of them. A learned arrangement competes with the seven on the same terms: its model says
+how much more probable the landing was than a blind guess. The central idea of `ask.py`: the best question is the one whose answer
 is hardest to predict.
 
 Goals: left of, right of, behind, in front of, near, in the bowl, at a position.
@@ -257,18 +368,23 @@ Goals: left of, right of, behind, in front of, near, in the bowl, at a position.
   allows, which is exactly what the inference assumes. Real people are untidier, so expect
   worse results. It also means "always ask" is close to perfect by design.
 - **The real camera was tried, not measured.** The owner tested `taskmaster watch` with a real
-  webcam and real hands, and reports that it worked. That is one person, and nothing
-  was logged. The camera errors in millimetres above come from drawings, which have no
-  reflections, patterned tables, hands or strong lens distortion.
+  webcam and real hands, and reports that it worked. That is one person, and how exactly the
+  camera saw the table was not measured. The camera errors in millimetres above come from
+  drawings, which have no reflections, patterned tables, hands or strong lens distortion.
 - **It copies results, not movements.** It learns where blocks end up, not how your hand
   moved. A hand held perfectly still over the table can look like a finished move.
 - **In the simulator every thing is a 4 cm cube,** painted in your thing's colour. The bowl
   goal is only available with `--cubes`.
 - **The arm is simulated.** Nothing here has moved a real robot.
+- **It copies between moves, not during them.** It waits until your hand is gone, and one move
+  takes the arm about 20 seconds. What you do meanwhile is copied afterwards.
 - **One goal at a time**, from a list of seven kinds, about one block. "Red left of blue
   AND green in the bowl" cannot be learned.
 - **It can be confident and wrong.** If one goal fits a demonstration far better than the
   rest, it does not ask, even when the person meant something else.
+- **Learned arrangements are young.** The model can only learn what its features describe and
+  never tells the other two things apart. With real moves it has been tested on one person and one
+  arrangement. When there is little room, the best spot left may be a poor one.
 - **Small world:** three things that look different, on a 28 x 64 cm area. Which way a thing
   is turned is not detected.
 - The arm does not move other blocks out of the way. It reports `blocked` instead.

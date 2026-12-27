@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -13,6 +13,7 @@ from lang2act.robot import Robot, ViewerHook
 
 from . import act, evaluate
 from .act import Outcome
+from .arrange import Arrangement
 from .ask import Decision
 from .goals import BOWL, Goal, Spot, nice
 from .observe import QUIT, write_text
@@ -44,7 +45,7 @@ class PacedViewer(ViewerHook):
 
 
 class ArmWindow:
-    """Opens on the first move, then plays every move in the same window."""
+    """Opens when the table is laid, then plays every move in the same window."""
 
     #: Seconds between camera pictures while the arm moves.
     CAMERA_EVERY = 0.25
@@ -56,17 +57,19 @@ class ArmWindow:
         key: Callable[[], int],
         colours: Callable[[], dict[str, tuple[float, float, float]]] = dict,
         window: bool = True,
+        learned: Mapping[str, Arrangement] | None = None,
     ) -> None:
         self.read, self.show, self.key = read, show, key
         self.colours, self.window = colours, window
+        self.learned = learned or {}  # the arrangements that the person taught
         self.stand_ins: dict[str, str] = {}  # your thing -> the cube that plays its part
         self.robot: Robot | None = None
         self.viewer: PacedViewer | None = None
         self._next_picture = 0.0
 
-    def perform(self, layout: dict[str, Spot], goal: Goal) -> Outcome:
-        """Set the simulated table to ``layout`` and make ``goal`` true on it."""
-        names = [name for name in layout if name != BOWL]
+    def lay(self, table: Mapping[str, Spot]) -> None:
+        """Put the robot's blocks where yours are, at once. This opens the window."""
+        names = [name for name in table if name != BOWL]
         if set(names) - set(self.stand_ins) or self.robot is None:
             self.close()
             self._cast(names)
@@ -75,20 +78,41 @@ class ArmWindow:
                 self.robot.model.geom(self.stand_ins[name]).rgba[:3] = colour
             if self.window:
                 self.viewer = PacedViewer(self.robot.model, self.robot.data)
-        layout = {self.stand_ins.get(name, name): spot for name, spot in layout.items()}
+        self.robot.hooks = []  # do not play the laying of the table
+        # The simulator always has a bowl. If none was seen, park it out of the way.
+        act.set_layout(self.robot, {BOWL: (0.0, 0.42), **self._in_cubes(table)})
+        self._robot().settle(0.1)  # so that the window shows it
+
+    def match(self, table: Mapping[str, Spot], moved: Sequence[str]) -> dict[str, Outcome]:
+        """Copy your table: move the blocks you moved, and leave the others alone."""
+        cubes = [self.stand_ins[name] for name in moved]
+        outcomes = act.match_table(self._robot(), self._in_cubes(table), cubes)
+        yours = {cube: name for name, cube in self.stand_ins.items()}
+        return {yours[cube]: self._in_your_words(o) for cube, o in outcomes.items()}
+
+    def do(self, goal: Goal) -> Outcome:
+        """Make ``goal`` true on the robot's table as it is now."""
         goal = replace(
             goal,
             subject=self.stand_ins[goal.subject],
             reference=self.stand_ins[goal.reference] if goal.reference else None,
         )
-        self.robot.hooks = []  # do not play the resetting of the table
-        # The simulator always has a bowl. If none was seen, park it out of the way.
-        act.set_layout(self.robot, {BOWL: (0.0, 0.42), **layout})
+        robot = self._robot()
+        outcome = act.achieve(robot, Decision("clear", goal=goal), learned=self.learned)
+        if outcome.status in ("done", "arm_failed"):  # it moved, so get out of the way
+            robot.go_home()
+        return self._in_your_words(outcome)
+
+    def _robot(self) -> Robot:
+        """The robot, ready to move while both windows keep up."""
+        assert self.robot is not None, "lay the table first"
         if self.viewer is not None:
             self.viewer.start_clock(float(self.robot.data.time))
             self.robot.hooks = [self.viewer, self._keep_camera_alive]
-        outcome = act.achieve(self.robot, Decision("clear", goal=goal), layout)
-        return replace(outcome, reason=self._in_your_words(outcome.reason))
+        return self.robot
+
+    def _in_cubes(self, table: Mapping[str, Spot]) -> dict[str, Spot]:
+        return {self.stand_ins.get(name, name): spot for name, spot in table.items()}
 
     def layout(self) -> dict[str, Spot]:
         """Where your things are on the simulated table now."""
@@ -103,10 +127,11 @@ class ArmWindow:
         else:
             self.stand_ins = dict(zip(names, evaluate.BLOCKS, strict=False))
 
-    def _in_your_words(self, text: str) -> str:
+    def _in_your_words(self, outcome: Outcome) -> Outcome:
         """Say "yellow" where the simulator says "red", if red plays your yellow thing."""
         yours = {nice(cube): nice(name) for name, cube in self.stand_ins.items()}
-        return re.sub(r"\b(red|green|blue)\b", lambda m: yours.get(m[0], m[0]), text)
+        said = re.sub(r"\b(red|green|blue)\b", lambda m: yours.get(m[0], m[0]), outcome.reason)
+        return replace(outcome, reason=said)
 
     def _keep_camera_alive(self, model: Any, data: Any) -> None:
         """Keep showing the camera, so its window does not freeze and no old pictures

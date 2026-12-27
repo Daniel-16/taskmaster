@@ -43,6 +43,8 @@ MIRROR = {
     "in_front_of": "behind",
 }
 KINDS = (*DIRECTIONS, "near", "in_bowl", "at_position")
+#: The eighth kind has no rule in this file. What it means was learned (arrange.py).
+ARRANGEMENT = "arrangement"
 
 BLOCK_SIZE = 0.04  # 4 cm cubes, as in lang2act
 MIN_GAP = 0.04  # a direction needs at least one block width between centres
@@ -66,9 +68,10 @@ class Goal:
     subject: str
     reference: str | None = None  # the other block, for directions and near
     spot: Spot | None = None  # only for at_position
+    shape: str | None = None  # only for an arrangement: the name it was taught by
 
     def __post_init__(self) -> None:
-        if self.kind not in KINDS:
+        if self.kind not in (*KINDS, ARRANGEMENT):
             raise ValueError(f"unknown goal kind {self.kind!r}; use one of {KINDS}")
         needs_reference = self.kind in DIRECTIONS or self.kind == "near"
         if needs_reference != (self.reference is not None):
@@ -77,18 +80,26 @@ class Goal:
             raise ValueError("a block cannot be its own reference")
         if (self.kind == "at_position") != (self.spot is not None):
             raise ValueError(f"{self.kind} and spot={self.spot!r} do not go together")
+        if (self.kind == ARRANGEMENT) != (self.shape is not None):
+            raise ValueError(f"{self.kind} and shape={self.shape!r} do not go together")
 
     @property
     def anchor(self) -> str:
-        """What the goal is measured from: a block, the bowl, or a fixed spot."""
+        """What the goal is measured from: a block, the bowl, both others, or a fixed spot."""
         if self.kind == "in_bowl":
             return BOWL
+        if self.kind == ARRANGEMENT:
+            return "others"
         return self.reference or "spot"
 
     def __str__(self) -> str:
         subject = nice(self.subject)
         if self.kind == "in_bowl":
             return f"{subject} in the bowl"
+        if self.shape == "middle":
+            return f"{subject} in the middle of the others"
+        if self.shape is not None:
+            return f"{subject} making a {self.shape.replace('_', ' ')} with the others"
         if self.kind == "at_position":
             assert self.spot is not None
             return f"{subject} at the spot ({self.spot[0]:.2f}, {self.spot[1]:.2f})"
@@ -103,12 +114,19 @@ class Goal:
             "subject": self.subject,
             "reference": self.reference,
             "spot": list(self.spot) if self.spot else None,
+            **({"shape": self.shape} if self.shape else {}),
         }
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Goal:
         spot = d.get("spot")
-        return cls(d["kind"], d["subject"], d.get("reference"), tuple(spot) if spot else None)
+        return cls(
+            d["kind"],
+            d["subject"],
+            d.get("reference"),
+            tuple(spot) if spot else None,
+            d.get("shape"),
+        )
 
 
 def nice(name: str | None) -> str:
@@ -127,6 +145,8 @@ def satisfied(goal: Goal, layout: Layout, slack: float = 0.0) -> bool:
     positions that may be slightly off. Negative is strict: true with room to
     spare. A goal about something missing from the layout is not satisfied.
     """
+    if goal.kind == ARRANGEMENT:
+        raise ValueError("no rule says when that is true: ask the learned model")
     here = layout.get(goal.subject)
     if here is None:
         return False

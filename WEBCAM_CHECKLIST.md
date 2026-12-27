@@ -40,17 +40,18 @@ the ruler table in step 5 has not been filled in. Lessons are saved from now on.
 - [ ] Lean over so that your shadow falls on them. Are they still found, with the same names?
 
 ## 4. Let it watch you
-- [ ] Optional: before you move anything, say with the number keys what you have in mind. It is
-      only saved to compare with later. If you skip it, everything else works the same.
+- [ ] When it knows your things, a second window opens with the arm. Do its blocks lie like yours?
 - [ ] Move one thing and take your hand away. Does it notice within about two seconds, and
       name the right one? It should do nothing while your hand is still there.
-- [ ] A second window opens and the arm copies you, starting from your old table.
-- [ ] Answer its question, if it has one, with a key in the camera window.
-- [ ] Mix them up. The arm should do what you meant on the new table. Does every label stay
-      with the right thing?
+- [ ] The arm moves the same block. **The others must stay where they are.**
+- [ ] Move another thing, without pressing anything. The arm must go on from where it was, and
+      not lay its blocks out again. Repeat this five times.
+- [ ] Answer a question with a key in the camera window, mix the things up, and press g. The arm
+      should do what you meant. Does every label stay with the right thing?
+- [ ] Move something again. The arm should go back to copying your table.
 - [ ] If it never notices: is something flickering or moving on the paper? If it notices
       too early: move without pausing for more than a second.
-- [ ] Press q. The terminal says how many lessons were saved in
+- [ ] Press q. If you answered questions, the terminal says how many lessons were saved in
       `results/real_people/runs.jsonl`. `taskmaster eval report` puts them in the README.
 
 ## 5. Measure the error with a ruler
@@ -74,6 +75,28 @@ x can be 1 to 2 cm off. Left and right (y) are hardly affected.
       Look down more steeply.
 - [ ] **Over 20 mm:** do not trust the results. Usual causes: a yellow line that does not
       follow the paper, paper that is not A4, or a wide-angle lens that bends straight lines.
+
+## 6. Teach it a new arrangement
+- [ ] `taskmaster show line`, with the same setup. If you can, keep ALL of the paper in view:
+      positions are more exact then.
+- [ ] Start with the things NOT in a line. Put ONE of them in a line with the others and take
+      your hand away. It should say "Saved move" and name the thing you moved.
+- [ ] Now mix them, so that they are not in a line any more, and wait for "New table". Then make
+      the next line. Never make the line while mixing: the move after it is what gets saved.
+- [ ] Repeat, ten times. Vary the direction and the distances, and whether the thing goes between
+      the others or at the end. If you see no line after "Saved move", press u.
+- [ ] `taskmaster learn`. For a line, "on the line" should be among the features that matter most.
+
+## 7. Let the robot make the arrangement (the test of ML4)
+- [ ] `taskmaster watch`. The terminal should say "You taught me: line".
+- [ ] Put one thing in a line with the others. After the copy, choose "making a line with the
+      others" if it asks. Otherwise press y.
+- [ ] Mix the things so that they are NOT in a line, at least 8 cm apart, and wait until the
+      robot has copied that. Moving two at once is quicker than one by one.
+- [ ] Press g. Does the robot make a line? Answer y or n.
+- [ ] Repeat the last two steps until you have done 10 tables. At least 9 must be right.
+- [ ] Press q, then `taskmaster eval report`. The README then shows how many were right, measured on
+      the robot's own table.
 
 ## If you have a printer
 `taskmaster markers` makes a PDF with four markers and a "bowl" disc, to print at 100%. Tape

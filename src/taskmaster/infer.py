@@ -1,6 +1,6 @@
 """Demonstrations -> a ranked list of the goals that fit them.
 
-There is no machine learning here. It works in three steps, like a detective:
+It works in three steps, like a detective:
 
 1. LIST the suspects: every goal we know about, for every block that moved.
 2. RULE OUT any goal that does not fit a demonstration. A goal fits when it is
@@ -14,14 +14,22 @@ There is no machine learning here. It works in three steps, like a detective:
 
 Step 3 is Bayes' rule with every goal equally likely at the start. Psychologists
 call it the "size principle".
+
+The seven goals in goals.py are rules, and nothing about them is learned. Arrangements that
+the person taught ("in a line") can join the suspects. For those, a trained model
+(arrange.py) says how much more probable the landing is than a blind guess. That is the same
+number as 1 / (share allowed), so both kinds of goal compete on equal terms.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from .goals import (
+    ARRANGEMENT,
     AT_RADIUS,
     BOWL,
     DIRECTIONS,
@@ -78,8 +86,21 @@ class Inference:
         return [r.goal for r in self.ranked]
 
 
-def infer(demonstrations: Sequence[Demonstration]) -> Inference:
-    """Every goal that fits all the demonstrations, most likely first."""
+class Learned(Protocol):
+    """A learned arrangement, as far as this file is concerned."""
+
+    def explains(self, demo: Demonstration) -> float:
+        """How many times more probable than by chance the landing is. 0 = does not fit."""
+        ...
+
+
+def infer(
+    demonstrations: Sequence[Demonstration], learned: Mapping[str, Learned] | None = None
+) -> Inference:
+    """Every goal that fits all the demonstrations, most likely first.
+
+    ``learned`` holds the arrangements that the person taught, by name.
+    """
     useful, notes = [], []
     for number, demo in enumerate(demonstrations, 1):
         moved = demo.moved()
@@ -104,6 +125,7 @@ def infer(demonstrations: Sequence[Demonstration]) -> Inference:
         for goal in _candidates(useful)
         if all(fits(goal, demo) for demo in useful)
     ]
+    scores += _arrangements(useful, learned or {})
     if not scores:
         notes.append("No single goal I know explains every demonstration.")
     total = sum(score for _, score in scores)
@@ -127,6 +149,24 @@ def _candidates(demos: Sequence[Demonstration]) -> list[Goal]:
         # "Red left of blue" and "blue right of red" are one goal; keep the first.
         out += [g for g in goals if not any(same_goal(g, seen) for seen in out)]
     return out
+
+
+def _arrangements(
+    demos: Sequence[Demonstration], learned: Mapping[str, Learned]
+) -> list[tuple[Goal, float]]:
+    """The learned arrangements that explain every demonstration, with their scores.
+
+    They are about one thing that joins two others, so nothing else may have moved.
+    """
+    subject = demos[0].moved()[0]
+    for demo in demos:
+        if demo.moved() != [subject] or len(set(demo.after) - {BOWL}) != 3:
+            return []
+    scores = [
+        (Goal(ARRANGEMENT, subject, shape=name), math.prod(model.explains(d) for d in demos))
+        for name, model in learned.items()
+    ]
+    return [(goal, score) for goal, score in scores if score > 0]
 
 
 def fits(goal: Goal, demo: Demonstration) -> bool:

@@ -1,0 +1,21 @@
+{
+  "line": {
+    "moves": 13,
+    "weights": {
+      "on the line, within 1 cm": -0.11,
+      "on the line, within 2 cm": 1.562,
+      "on the line, within 4 cm": 1.9857,
+      "in the middle, within 2 cm": 2.4931,
+      "in the middle, within 5 cm": 1.4359,
+      "at a right angle, within 1 cm": -0.0705,
+      "at a right angle, within 2 cm": -0.1639,
+      "at a right angle, within 4 cm": -0.5732,
+      "distance to the nearest": -0.0675,
+      "distance to the nearest, squared": -0.7106,
+      "nearer to one than to the other": -1.2315,
+      "between the two": -0.4158,
+      "towards the far side": -0.2177,
+      "towards the robot's left": 0.018
+    }
+  }
+}

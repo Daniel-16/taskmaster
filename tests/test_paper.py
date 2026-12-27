@@ -13,15 +13,13 @@ import numpy as np
 import pytest
 import test_things
 from test_things import OBJECTS, photo
-from test_watch import FRAME_TIME, PretendWebcam, says
+from test_watch import FRAME_TIME, PretendWebcam, RealArm, once, play, says
 
-from taskmaster.arm_window import ArmWindow
 from taskmaster.goals import Goal, distance, satisfied
 from taskmaster.observe import Camera
 from taskmaster.paper import SHEET_CORNERS, crossing, find_paper
 from taskmaster.synthetic import HEIGHT, WIDTH, View
 from taskmaster.things import Things
-from taskmaster.watch import Lesson
 
 # The robot stands on the camera's side: that is 180 degrees for ``View``.
 LAPTOP = View(tilt=33, side=178, distance=0.62, zoom=0.9)
@@ -252,24 +250,14 @@ def test_the_robot_copies_a_person_with_one_sheet_and_three_bottle_caps(view):
             still(mixed, 4.0),
         ]
     )
-    things, did, said = Things(paper=True), [], []
-    arm = ArmWindow(cam.read, cam.show, cam.key, colours=things.colours, window=False)
-
-    def perform(layout, goal):
-        outcome = arm.perform(layout, goal)
-        did.append((goal, layout, arm.layout()))
-        return outcome
-
-    lesson = Lesson(cam.read, cam.show, cam.key, perform, said.append, cam.clock, things=things)
-    wanted = Goal("left_of", "red", "blue")
-    lesson.ask = says(wanted)
-    with pytest.raises(KeyboardInterrupt):
-        lesson.run()
-    assert len(did) == 2, said
-    assert distance(did[0][2]["red"], after["red"]) < 0.03
-    goal, before, result = did[1]
-    assert goal == wanted
-    assert not satisfied(goal, before) and satisfied(goal, result)
+    things = Things(paper=True)
+    arm, wanted = RealArm(things), Goal("left_of", "red", "blue")
+    said = play(cam, arm, says(wanted), once(lambda: len(arm.matched) == 2), things=things)
+    assert arm.matched[0][1] == ["red"], said
+    assert distance(arm.tables[1]["red"], after["red"]) < 0.03
+    assert set(arm.matched[1][1]) == {"red", "green", "blue"}
+    assert arm.done == [wanted]
+    assert not satisfied(wanted, arm.tables[2]) and satisfied(wanted, arm.tables[3])
 
 
 # --- real rooms are messy --------------------------------------------------------------- #

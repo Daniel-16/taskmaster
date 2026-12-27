@@ -9,14 +9,13 @@ import cv2
 import numpy as np
 import pytest
 from test_phase4_camera import VIEW, picture
-from test_watch import FRAME_TIME, PretendWebcam, says
+from test_watch import FRAME_TIME, PretendWebcam, RealArm, once, play, says
 
 from taskmaster import act
 from taskmaster.arm_window import ArmWindow
 from taskmaster.goals import Goal, distance, satisfied
 from taskmaster.synthetic import View
 from taskmaster.things import Things, colour_name
-from taskmaster.watch import Lesson
 
 #: name -> (radius, height, colour in blue-green-red, colour of its stripes or None)
 OBJECTS = {
@@ -167,33 +166,28 @@ def test_the_robot_copies_what_is_done_with_a_lemon_a_cap_and_a_matchbox():
     pressed = [ord(" ")]  # "the table is empty": the only key besides answers
     cam.key = lambda: pressed.pop() if pressed else 255
 
-    things, did, said = Things(), [], []
-    arm = ArmWindow(cam.read, cam.show, cam.key, colours=things.colours, window=False)
+    things = Things()
+    arm = RealArm(things)
+    third = once(lambda: len(arm.matched) == 2)
 
-    def perform(layout, goal):
-        outcome = arm.perform(layout, goal)
-        did.append((goal, layout, arm.layout(), outcome))
-        return outcome
+    def wanted(question):  # the third thing only has a name once it was shown
+        return says(Goal("left_of", "yellow", things.names[2]))(question)
 
-    lesson = Lesson(cam.read, cam.show, cam.key, perform, said.append, cam.clock, things=things)
-    lesson.ask = lambda question: says(Goal("left_of", "yellow", things.names[2]))(question)
-    with pytest.raises(KeyboardInterrupt):
-        lesson.run()
+    said = play(cam, arm, wanted, third, things=things)
     assert things.names[:2] == ["yellow", "black"], said
-    assert len(did) == 2, said
-    goal, _, result, outcome = did[0]
-    assert (goal.kind, goal.subject) == ("at_position", "yellow")
-    assert distance(result["yellow"], after["lemon"]) < 0.03
-    goal, before, result, outcome = did[1]
+    assert arm.matched[0][1] == ["yellow"]
+    assert distance(arm.tables[1]["yellow"], after["lemon"]) < 0.03
+    (goal,) = arm.done
     assert goal == Goal("left_of", "yellow", things.names[2])
-    assert not satisfied(goal, before) and satisfied(goal, result)
+    assert not satisfied(goal, arm.tables[2]) and satisfied(goal, arm.tables[3])
 
 
 def test_the_simulated_cubes_get_the_colours_of_your_things_and_answers_use_their_names():
     looks = {"yellow": (1.0, 0.8, 0.1), "black": (0.1, 0.1, 0.1), "red": (0.8, 0.1, 0.1)}
     arm = ArmWindow(None, None, None, colours=lambda: looks, window=False)
     layout = {"yellow": (0.40, -0.20), "black": (0.58, -0.12), "red": (0.50, 0.02)}
-    outcome = arm.perform(layout, Goal("left_of", "red", "black"))
+    arm.lay(layout)
+    outcome = arm.do(Goal("left_of", "red", "black"))
     assert outcome.status == "already_done" and outcome.reason.startswith("red left of black")
     model = arm.robot.model
     assert np.allclose(model.geom("red_cube").rgba[:3], looks["yellow"])

@@ -26,6 +26,7 @@ from lang2act.stats import Interval, fmt_mean, mean_ci, wilson
 from matplotlib.figure import Figure
 
 from . import act
+from .arrange import other_two
 from .ask import Answer, Decision, Dialogue, Policy, Question, converse
 from .goals import (
     BLOCK_SIZE,
@@ -46,6 +47,19 @@ from .goals import (
 )
 from .infer import Demonstration, Inference, RankedGoal, infer
 from .observe import observe
+from .shapes import (
+    CLOSE_ENOUGH,
+    COUNTS,
+    GATE_MOVES,
+    LEARNERS,
+    NEW_TABLES,
+    REAL_COUNTS,
+    SHAPES,
+    learning_trial,
+    off_by,
+    real_trial,
+)
+from .show import DEMOS, demonstrations, read_demos
 from .synthetic import LIGHTS, random_view, render
 
 RESULTS = Path("results")
@@ -727,6 +741,148 @@ def methods_chart(out: Path = RESULTS) -> Path:
 
 
 # --------------------------------------------------------------------------- #
+# ML2: how many moves does it take to learn an arrangement? (simulated teacher)
+# --------------------------------------------------------------------------- #
+
+
+def run_learning(seeds: int = 10, out: Path = RESULTS) -> list[Record]:
+    records = run_parallel(learning_trial, [(shape, s) for shape in SHAPES for s in range(seeds)])
+    write_log("learning", records, out)
+    return records
+
+
+def learning_report(out: Path = RESULTS) -> str:
+    records = read_log("learning", out)
+    teachers = len({r["seed"] for r in records})
+
+    def cell(shape: str, learner: str, moves: int) -> list[Record]:
+        """The results of this learner, one for each simulated teacher."""
+        return [
+            result
+            for r in records
+            if r["shape"] == shape
+            for result in r["results"]
+            if result["learner"] == learner and result["moves"] == moves
+        ]
+
+    def right(rows: list[Record]) -> str:
+        """The share of right spots, and that of the worst and the best teacher."""
+        shares = [
+            100 * float(np.mean([mm <= 1000 * CLOSE_ENOUGH for mm in r["off_by_mm"]])) for r in rows
+        ]
+        return f"{np.mean(shares):.0f}% ({min(shares):.0f} to {max(shares):.0f})"
+
+    def chance(rows: list[Record]) -> str:
+        if "times_chance" not in rows[0]:
+            return "-"
+        # Averages of ratios are taken over their logarithms: x10 and x0.1 cancel out.
+        logs = [np.log(value) for r in rows for value in r["times_chance"]]
+        typical = float(np.exp(np.mean(logs)))
+        return "under x0.01" if typical < 0.01 else f"x{typical:.{0 if typical >= 10 else 1}f}"
+
+    def table(show: Callable[[list[Record]], str], learners: Sequence[str]) -> str:
+        header = ["shape", "learner", *(f"{n} move{'s' * (n > 1)}" for n in COUNTS)]
+        return markdown_table(
+            header,
+            [
+                [shape, learner, *(show(cell(shape, learner, n)) for n in COUNTS)]
+                for shape in SHAPES
+                for learner in learners
+            ],
+        )
+
+    return "\n\n".join(
+        [
+            f"The teacher is SIMULATED. {teachers} teachers per shape, each with their own moves "
+            f"and {NEW_TABLES} new tables. `triangle` has no feature of its own, to show where the "
+            "method stops.",
+            f"**Best spot:** how often it was within {100 * CLOSE_ENOUGH:.0f} cm of the shape. In "
+            "brackets the worst and the best teacher.",
+            table(right, LEARNERS),
+            f"**All spots:** how much more probable than blind guessing it found {NEW_TABLES} "
+            "moves it had not seen (geometric mean; below x1 is worse than guessing).",
+            table(chance, LEARNERS[:2]),
+        ]
+    )
+
+
+# --------------------------------------------------------------------------- #
+# ML3: the same with moves that a real person recorded at the webcam
+# --------------------------------------------------------------------------- #
+
+
+def run_owner(seeds: int = 10, out: Path = RESULTS, demos: Path = DEMOS) -> list[Record]:
+    """``seeds`` is the number of random picks of training moves, besides the first moves."""
+    moves = read_demos(demos)
+    jobs = []
+    for shape in SHAPES:
+        shown, tests = (demonstrations(moves, shape, use) for use in ("train", "test"))
+        if shown and tests:
+            jobs += [(shape, draw, shown, tests) for draw in range(seeds + 1)]
+    records = run_parallel(real_trial, jobs)
+    write_log("owner", records, out)
+    return records
+
+
+def _hits(record: Record, learner: str, moves: int) -> Interval | None:
+    """On how many test tables the best spot was right. None if there were too few moves."""
+    for r in record["results"]:
+        if (r["learner"], r["moves"]) == (learner, moves):
+            return wilson(
+                sum(mm <= 1000 * CLOSE_ENOUGH for mm in r["off_by_mm"]), record["test_moves"]
+            )
+    return None
+
+
+def owner_report(out: Path = RESULTS) -> str:
+    records = read_log("owner", out)
+    if not records:
+        return "No training and test moves of a real person have been recorded yet."
+    parts = [
+        "One real person, one webcam. The test moves were recorded in a separate session and "
+        f"never used for training. **Best spot** is within {100 * CLOSE_ENOUGH:.0f} cm of the "
+        "shape, measured with the positions the camera saw."
+    ]
+    for shape in dict.fromkeys(r["shape"] for r in records):
+        first, *picks = [r for r in records if r["shape"] == shape]
+        rows = []
+        for learner in LEARNERS:
+            cells = []
+            for n in REAL_COUNTS:
+                found = _hits(first, learner, n)
+                cells.append(f"{found.k}/{found.n}" if found else "-")
+            rows.append([learner, *cells])
+        header = ["learner", *(f"{n} move{'s' * (n > 1)}" for n in REAL_COUNTS)]
+        parts += [
+            f"### {shape}: {first['training_moves']} moves to train on, "
+            f"{first['test_moves']} to test",
+            "Trained on the first moves, in the order they were recorded:",
+            markdown_table(header, rows),
+        ]
+        gate = _hits(first, "our model", GATE_MOVES)
+        if gate:
+            parts.append(f"Our model with {GATE_MOVES} moves: {gate.k}/{gate.n} = {gate.pct()}.")
+        if picks:
+            rows = []
+            for learner in LEARNERS:
+                cells = []
+                for n in REAL_COUNTS:
+                    shares = [100 * f.point for r in picks if (f := _hits(r, learner, n))]
+                    cells.append(
+                        f"{np.mean(shares):.0f}% ({min(shares):.0f} to {max(shares):.0f})"
+                        if shares
+                        else "-"
+                    )
+                rows.append([learner, *cells])
+            parts += [
+                f"Trained on {len(picks)} random picks of the moves instead (average, and in "
+                "brackets the worst and the best pick):",
+                markdown_table(header, rows),
+            ]
+    return "\n\n".join(parts)
+
+
+# --------------------------------------------------------------------------- #
 # One command for every table and chart
 # --------------------------------------------------------------------------- #
 
@@ -735,6 +891,8 @@ EXPERIMENTS: dict[str, tuple[Callable[..., list[Record]], Callable[[Path], str],
     "acting": (run_acting, acting_report, "Phase 3: one demonstration, questions, then the arm"),
     "camera": (run_camera, camera_report, "Phase 4: positions from drawn pictures"),
     "methods": (run_methods, methods_report, "Phase 5: when should a robot ask?"),
+    "learning": (run_learning, learning_report, "ML2: learning an arrangement from moves"),
+    "owner": (run_owner, owner_report, "ML3: learning from a real person's moves"),
 }
 
 
@@ -753,6 +911,43 @@ def write_report(out: Path = RESULTS) -> Path:
 
 def people_report(out: Path = RESULTS) -> str:
     """How it did with real people, from the log that ``taskmaster watch`` writes."""
+    return "\n\n".join(filter(None, [lessons_report(out), arrangements_report(out)]))
+
+
+def arrangements_report(out: Path = RESULTS) -> str:
+    """How often the arm made an arrangement that a real person had taught. The ruler is
+    the simulator's own table. Tables where it was already there do not count."""
+    tries = [
+        (lesson["learned"], entry)
+        for lesson in real_lessons(out)
+        if (lesson["learned"] or {}).get("shape") in SHAPES
+        for entry in lesson["arm"]
+        if entry["job"] == "goal" and entry["status"] != "already_done"
+    ]
+    if not tries:
+        return ""
+
+    def right(goal: Record, entry: Record) -> bool:
+        table = entry["table"]
+        spot = np.array([table[goal["subject"]]])
+        miss = off_by(goal["shape"], spot, *other_two(table, goal["subject"]))[0]
+        return entry["status"] == "done" and bool(miss <= CLOSE_ENOUGH)
+
+    rows = []
+    for shape in dict.fromkeys(goal["shape"] for goal, _ in tries):
+        mine = [(goal, entry) for goal, entry in tries if goal["shape"] == shape]
+        made = wilson(sum(right(*one) for one in mine), len(mine))
+        said = [entry["meant"] for _, entry in mine if "meant" in entry]
+        yes = f"{sum(said)} of {len(said)}" if said else "never asked or not answered"
+        rows.append([shape, f"{made.k}/{made.n} = {made.pct()}", yes])
+    limit = f"within {100 * CLOSE_ENOUGH:.0f} cm"
+    return "Arrangements that a person had taught, made by the simulated arm:\n\n" + (
+        markdown_table(["arrangement", f"right, {limit}", "the person said yes"], rows)
+    )
+
+
+def lessons_report(out: Path = RESULTS) -> str:
+    """The lessons themselves: was the goal understood, and at what cost?"""
     lessons = real_lessons(out)
     done = [r for r in lessons if r["finished"]]
     stopped = len(lessons) - len(done)
@@ -806,6 +1001,7 @@ def people_report(out: Path = RESULTS) -> str:
 README_START, README_END = "<!-- results:start -->", "<!-- results:end -->"
 #: Real people have their own markers, outside those of the simulated results.
 PEOPLE_START, PEOPLE_END = "<!-- people:start -->", "<!-- people:end -->"
+OWNER_START, OWNER_END = "<!-- owner:start -->", "<!-- owner:end -->"
 
 
 def readme_results(out: Path = RESULTS) -> str:
@@ -853,6 +1049,9 @@ def update_readme(readme: Path = Path("README.md"), out: Path = RESULTS) -> bool
     text = _between(README_START, README_END, text, readme_results(out))
     if PEOPLE_START in text and PEOPLE_END in text:
         text = _between(PEOPLE_START, PEOPLE_END, text, people_report(out))
+    if OWNER_START in text and OWNER_END in text:
+        report = owner_report(out).replace("\n### ", "\n#### ")
+        text = _between(OWNER_START, OWNER_END, text, report)
     readme.write_text(text)
     return True
 

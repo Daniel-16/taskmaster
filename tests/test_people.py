@@ -4,16 +4,25 @@ The people in these tests are drawn or made up, so nothing here is written to re
 """
 
 import json
-import re
 from pathlib import Path
 
 import pytest
-from test_watch import MIXED, RED_LEFT, START, PretendWebcam, hand_over, says, still
+from test_watch import (
+    MIXED,
+    RED_LEFT,
+    START,
+    PretendArm,
+    PretendWebcam,
+    hand_over,
+    once,
+    play,
+    says,
+    still,
+)
 
 from taskmaster import cli, evaluate
-from taskmaster.act import Outcome
 from taskmaster.goals import Goal, distance
-from taskmaster.watch import InMind, Lesson
+from taskmaster.watch import InMind
 
 ROOT = Path(__file__).parent.parent
 LEFT = Goal("left_of", "red_cube", "blue_cube")
@@ -37,34 +46,15 @@ def one_move(*after):
 MIX = (hand_over(MIXED, MIXED["blue_cube"]), still(MIXED, 4.0))
 
 
-def recorded(cam, choices, reply, outcomes=("done", "done")):
+def recorded(cam, choices, reply, **fails):
     """Play a video to a lesson and return what it saved.
 
-    ``choices`` are picked with the number keys, as soon as the window offers them.
+    ``choices`` are picked with the number keys, as soon as the window offers them. When
+    the things were mixed, g is pressed.
     """
-    saved, todo, picks = [], list(outcomes), list(choices)
-
-    def perform(layout, goal):
-        return Outcome(todo.pop(0))
-
-    made = Lesson(cam.read, cam.show, cam.key, perform, lambda _: None, cam.clock)
-    real_look, on_screen = made.look, []
-
-    def look(lines, see):
-        on_screen[:] = lines
-        return real_look(lines, see)
-
-    def key():
-        offered = dict(re.findall(r"(\d) = (.+?)(?=   |$)", "   ".join(on_screen)))
-        for number, option in offered.items():
-            if picks and option == picks[0]:
-                picks.pop(0)
-                return ord(number)
-        return 255
-
-    made.save, made.look, made.key, made.ask = saved.append, look, key, reply
-    with pytest.raises(KeyboardInterrupt):
-        made.run()
+    saved, arm = [], PretendArm(**fails)
+    press_g = once(lambda: len(arm.matched) == 2)
+    play(cam, arm, reply, press_g, choices, saved.append)
     return saved
 
 
@@ -80,6 +70,10 @@ def test_a_move_counts_even_if_the_goal_was_not_or_only_half_written_down(presse
     assert [(a["job"], a["status"]) for a in lesson["arm"]] == [("copy", "done"), ("goal", "done")]
     assert lesson["learned"] == LEFT.to_dict()
     assert lesson["wanted"] is None and lesson["wanted_given"] is False
+
+
+def test_a_move_that_was_only_copied_is_not_a_lesson():
+    assert recorded(one_move(), (), None) == []
 
 
 def test_watch_starts_without_asking_anything_in_the_terminal(monkeypatch, tmp_path):
@@ -108,6 +102,8 @@ def test_a_lesson_saves_the_wanted_goal_the_learned_goal_the_questions_and_the_a
     assert lesson["finished"] is True
     assert lesson["arm_succeeded"] is True
     assert [(a["job"], a["status"]) for a in lesson["arm"]] == [("copy", "done"), ("goal", "done")]
+    assert distance(lesson["before"]["red_cube"], START["red_cube"]) < 0.01
+    assert distance(lesson["after"]["red_cube"], RED_LEFT["red_cube"]) < 0.01
     json.dumps(lesson)  # it can be written to the log
 
 
@@ -130,14 +126,14 @@ def test_that_exact_spot_means_where_the_person_put_it():
 
 
 def test_a_failed_arm_is_saved_as_a_failure():
-    (lesson,) = recorded(one_move(*MIX), WANTS_LEFT, says(LEFT), ("done", "blocked"))
+    (lesson,) = recorded(one_move(*MIX), WANTS_LEFT, says(LEFT), goal="blocked")
     assert lesson["arm_succeeded"] is False
 
 
 def test_an_arm_that_had_nothing_to_do_did_not_succeed_or_fail():
     (lesson,) = recorded(one_move(), WANTS_LEFT, says(LEFT))
     assert lesson["arm_succeeded"] is None
-    (lesson,) = recorded(one_move(*MIX), WANTS_LEFT, says(LEFT), ("done", "already_done"))
+    (lesson,) = recorded(one_move(*MIX), WANTS_LEFT, says(LEFT), goal="already_done")
     assert lesson["arm_succeeded"] is None
 
 
